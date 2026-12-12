@@ -1,0 +1,45 @@
+"""Configuración central leída de variables de entorno (prefijo VDP_)."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BASE_DIR = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="VDP_", env_file=".env", extra="ignore")
+
+    app_name: str = "Video Downloader Pro"
+    environment: str = "development"  # development | production | test
+    secret_key: str = "change-me-in-production"
+    admin_password: str = ""  # vacío = panel admin deshabilitado
+
+    database_url: str = f"sqlite:///{BASE_DIR / 'data' / 'app.db'}"
+    data_dir: Path = BASE_DIR / "data"
+    downloads_dir: Path = BASE_DIR / "data" / "downloads"
+    frontend_dir: Path = BASE_DIR / "frontend"
+    log_file: Path = BASE_DIR / "data" / "logs" / "app.log"
+
+    # Valores iniciales; luego se editan desde el panel admin (tabla settings).
+    max_concurrent_jobs: int = 3
+    max_queue_size: int = 100
+    max_filesize_mb: int = 2048
+    max_duration_seconds: int = 3 * 3600
+    job_timeout_seconds: int = 30 * 60
+    file_ttl_minutes: int = 60
+    analyze_cache_minutes: int = 20
+    storage_quota_mb: int = 20480
+
+    # Detrás de un proxy inverso (nginx) para obtener la IP real del cliente.
+    trust_proxy_headers: bool = False
+    # SOLO para pruebas automatizadas: permite el adaptador de pruebas y hosts locales.
+    enable_test_adapter: bool = False
+    cookie_secure: bool = False
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
