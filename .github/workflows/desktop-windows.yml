@@ -65,14 +65,18 @@ jobs:
 
       - name: Autoprueba del programa compilado
         shell: pwsh
+        timeout-minutes: 8
         run: |
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "vdp-selftest"
           New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
-          $p = Start-Process -FilePath "dist/VideoDownloaderPro/VideoDownloaderPro.exe" -ArgumentList "--self-test" -Wait -PassThru
+          $p = Start-Process -FilePath "dist/VideoDownloaderPro/VideoDownloaderPro.exe" -ArgumentList "--self-test" -PassThru
+          $timedOut = -not $p.WaitForExit(240000)
+          if ($timedOut) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
           $res = Join-Path $env:LOCALAPPDATA "VideoDownloaderPro/selftest.json"
           if (Test-Path $res) { Get-Content $res } else { Write-Host "Sin resultado" }
           $logs = Join-Path $env:LOCALAPPDATA "VideoDownloaderPro/logs"
           if (Test-Path $logs) { Get-ChildItem $logs | ForEach-Object { Write-Host "== $($_.Name)"; Get-Content $_.FullName -Tail 40 } }
+          if ($timedOut) { throw "La autoprueba no terminó en 4 minutos" }
           if ($p.ExitCode -ne 0) { throw "La autoprueba falló (código $($p.ExitCode))" }
 
       - name: Instalador (Inno Setup)

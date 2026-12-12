@@ -106,7 +106,7 @@ def start_server(port: int) -> threading.Thread:
     from app.main import app  # se importa después de fijar el entorno
 
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", access_log=False,
-                            proxy_headers=False, timeout_keep_alive=30)
+                            proxy_headers=False, timeout_keep_alive=30, log_config=None, use_colors=False)
     server = uvicorn.Server(config)
     t = threading.Thread(target=server.run, name="vdp-server", daemon=True)
     t.start()
@@ -200,8 +200,46 @@ def self_test(port: int, url: str) -> int:
     return 0 if ok else 1
 
 
+def _ensure_streams() -> None:
+    """El .exe de Windows sin consola tiene sys.stdout/sys.stderr = None y muchas librerías (uvicorn,
+    logging) fallan al escribir en ellos. Se redirigen a un archivo de registro."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        log = user_data_dir() / "logs" / "console.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        stream = open(log, "a", encoding="utf-8", buffering=1)  # noqa: SIM115 - vive toda la ejecución
+    except OSError:
+        stream = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+
+
+def _watchdog(seconds: int) -> None:
+    """En la autoprueba nunca debe quedarse colgado: termina el proceso si tarda demasiado."""
+    def kill():
+        time.sleep(seconds)
+        _log(f"Autoprueba: tiempo agotado ({seconds} s)")
+        os._exit(3)
+    threading.Thread(target=kill, daemon=True).start()
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = argv if argv is not None else sys.argv[1:]
+    _ensure_streams()
+    try:
+        return _main(argv)
+    except Exception:  # noqa: BLE001 - sin esto PyInstaller muestra un cuadro de error modal
+        import traceback
+        _log("Error al iniciar:\n" + traceback.format_exc())
+        return 1
+
+
+def _main(argv: list[str]) -> int:
+    if "--self-test" in argv:
+        _watchdog(180)
     port = free_port()
     token = secrets.token_urlsafe(32)
     configure_environment(port, token)
