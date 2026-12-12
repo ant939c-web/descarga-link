@@ -1,0 +1,599 @@
+import { api, ApiError, esc, fmt } from "./api.js";
+import { BRAND_PATHS } from "./brand-icons.js";
+import { icon } from "./ui-icons.js";
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+const STATUS = { queued: "En cola", running: "Descargando", processing: "Procesando", completed: "Completada",
+  failed: "Fallida", canceled: "Cancelada", expired: "Expirada" };
+const ACTIVE = new Set(["queued", "running", "processing"]);
+const KIND_TABS = [
+  { key: "video", label: "Video con audio", icon: "film" },
+  { key: "video_noaudio", label: "Sin audio", icon: "mute" },
+  { key: "audio", label: "Audio", icon: "music" },
+];
+
+const state = {
+  platforms: [],
+  me: null,
+  jobs: new Map(),          // id -> job
+  pollTimer: null,
+  historyPage: 1,
+  prefs: Object.assign({ autosave: false, notify: false, quality: "best", dock: true },
+    JSON.parse(localStorage.getItem("vdp:prefs") || "{}")),
+};
+const savePrefs = () => localStorage.setItem("vdp:prefs", JSON.stringify(state.prefs));
+
+// ------------------------------------------------------------ utilidades UI
+function hydrateIcons(root = document) {
+  $$("[data-icon]", root).forEach((el) => {
+    if (el.dataset.hydrated) return;
+    el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon));
+    el.dataset.hydrated = "1";
+  });
+}
+
+function brand(key, cls = "brand-icon") {
+  const d = BRAND_PATHS[key];
+  return d ? `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>` : icon("film", cls);
+}
+
+function toast(message, type = "info", ms = 4200) {
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.innerHTML = `${icon(type === "ok" ? "check" : type === "err" ? "alert" : "info")}<div>${esc(message)}</div>`;
+  $("#toasts").append(el);
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, ms);
+}
+
+function platformOf(key) { return state.platforms.find((p) => p.key === key) || { key, name: key, color: "#94a3b8" }; }
+
+// ------------------------------------------------------------ router
+const ROUTES = { "": "home", "/": "home", "/plataformas": "platforms", "/descargas": "downloads", "/historial": "history" };
+function route() {
+  const path = location.hash.replace(/^#/, "") || "/";
+  const view = ROUTES[path] || "home";
+  $$("[data-view]").forEach((v) => (v.hidden = v.dataset.view !== view));
+  $$(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === view));
+  $("#nav").classList.remove("open");
+  $("#menu-btn").setAttribute("aria-expanded", "false");
+  if (view === "history") loadHistory(true);
+  if (view === "downloads") renderDownloads();
+  renderDock();
+  if (view !== "home") window.scrollTo({ top: 0 });
+}
+
+// ------------------------------------------------------------ plataformas
+async function loadPlatforms() {
+  try {
+    const { platforms } = await api("/api/platforms");
+    state.platforms = platforms;
+  } catch { state.platforms = []; }
+  $("#platform-strip").innerHTML = state.platforms.map((p) =>
+    `<span class="platform-pill" style="--c:${esc(p.color)}" title="${esc(p.name)}">${brand(p.key)}${esc(p.name)}</span>`).join("");
+  $("#platform-grid").innerHTML = state.platforms.map((p) => `
+    <article class="platform-card" style="--c:${esc(p.color)}">
+      <header>${brand(p.key)}<span>${esc(p.name)}</span>
+        <span class="status ${p.verified ? "ok" : "pending"}">${p.verified ? "VERIFICADA" : "EN VERIFICACIÓN"}</span></header>
+      <p>${esc(p.notes || "Videos públicos.")}</p>
+      <p style="margin-top:8px">${p.domains.slice(0, 3).map(esc).join(" · ")}</p>
+    </article>`).join("") || `<div class="empty">No se pudieron cargar las plataformas.</div>`;
+}
+
+function detectPlatform(text) {
+  const m = String(text).match(/https?:\/\/[^\s]+/i) || String(text).match(/^[\w.-]+\.[a-z]{2,}\/\S*/i);
+  if (!m) return null;
+  let host;
+  try { host = new URL(m[0].startsWith("http") ? m[0] : `https://${m[0]}`).hostname.toLowerCase(); } catch { return null; }
+  return state.platforms.find((p) => p.domains.some((d) => host === d || host.endsWith(`.${d}`))) || { unknown: true, host };
+}
+
+function updateDetectChip() {
+  const multi = !$("#url-multi").hidden;
+  const value = multi ? $("#url-multi").value : $("#url-input").value;
+  const chip = $("#detect-chip");
+  const iconSlot = $("#input-icon");
+  if (multi) {
+    const n = value.split(/\s+/).filter((s) => /^https?:\/\//i.test(s) || /\.[a-z]{2,}\//i.test(s)).length;
+    chip.innerHTML = n ? `<b>${n}</b> enlace${n > 1 ? "s" : ""} detectado${n > 1 ? "s" : ""}` : "";
+    return;
+  }
+  const p = value.trim() ? detectPlatform(value) : null;
+  if (!p) { chip.textContent = value.trim() ? "Escribe o pega un enlace completo" : ""; iconSlot.innerHTML = icon("link"); return; }
+  if (p.unknown) { chip.innerHTML = `${icon("alert")} <span>Plataforma no compatible: ${esc(p.host)}</span>`; iconSlot.innerHTML = icon("link"); return; }
+  chip.innerHTML = `<span style="color:${esc(p.color)}">${brand(p.key)}</span> <span><b>${esc(p.name)}</b> detectado</span>`;
+  iconSlot.innerHTML = `<span style="color:${esc(p.color)};display:flex">${brand(p.key)}</span>`;
+}
+
+// ------------------------------------------------------------ análisis
+function setError(msg) {
+  const box = $("#form-error");
+  if (!msg) { box.hidden = true; return; }
+  box.innerHTML = `${icon("alert")}<div>${esc(msg)}</div>`;
+  box.hidden = false;
+}
+
+function setBusy(busy) {
+  const btn = $("#analyze-btn");
+  btn.disabled = busy;
+  btn.querySelector(".lbl").textContent = busy ? "ANALIZANDO…" : "ANALIZAR VIDEO";
+  const ic = btn.querySelector("svg, .spinner");
+  if (ic) ic.outerHTML = busy ? `<span class="spinner"></span>` : icon("search");
+}
+
+async function onAnalyze(e) {
+  e.preventDefault();
+  setError(null);
+  const multi = !$("#url-multi").hidden;
+  const raw = multi ? $("#url-multi").value : $("#url-input").value;
+  const urls = raw.split(/\s+/).map((s) => s.trim()).filter(Boolean);
+  if (!urls.length) { setError("Pega primero el enlace de un video."); $("#url-input").focus(); return; }
+  setBusy(true);
+  $("#results").innerHTML = "";
+  try {
+    if (multi && urls.length > 1) {
+      if (urls.length > 10) throw new ApiError(400, "too_many", "Máximo 10 enlaces a la vez.");
+      const { items } = await api("/api/analyze/batch", { method: "POST", body: { urls } });
+      items.forEach((it) => $("#results").append(it.ok ? resultCard(it.result) : batchError(it)));
+    } else {
+      const result = await api("/api/analyze", { method: "POST", body: { url: multi ? urls[0] : raw } });
+      $("#results").append(resultCard(result));
+    }
+    hydrateIcons($("#results"));
+    $("#results").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    setError(err.message || "No se pudo analizar el enlace.");
+  } finally {
+    setBusy(false);
+  }
+}
+
+function batchError(it) {
+  const el = document.createElement("div");
+  el.className = "batch-error";
+  el.innerHTML = `<div style="display:flex;gap:10px;color:#fecaca">${icon("alert")}<b>${esc(it.error?.message || "Error")}</b></div><code>${esc(it.input)}</code>`;
+  return el;
+}
+
+function preferredOptionId(options) {
+  const q = state.prefs.quality;
+  if (q === "mp3") return options.find((o) => o.id === "mp3")?.id;
+  const vids = options.filter((o) => o.kind === "video" && !o.restricted);
+  if (!vids.length) return null;
+  if (q === "best") return vids[0].id;
+  const target = Number(q);
+  const side = (o) => Math.min(o.width || o.height || 0, o.height || o.width || 0);
+  return (vids.find((o) => side(o) <= target) || vids[vids.length - 1]).id;
+}
+
+function optionRow(o, token, highlight) {
+  const sub = [o.width && o.height ? `${o.width}×${o.height}` : null, o.fps ? `${Math.round(o.fps)} fps` : null,
+    o.vcodec && o.vcodec !== "none" ? o.vcodec.split(".")[0] : null,
+    o.kind === "video" ? "con audio" : o.kind === "video_noaudio" ? "sin audio" : (o.acodec || "").split(".")[0]]
+    .filter(Boolean).join(" · ");
+  const size = o.size_bytes ? `${o.size_approx ? "≈ " : ""}${fmt.bytes(o.size_bytes)}` : "Tamaño desconocido";
+  const sizeNote = o.size_bytes ? (o.size_approx ? "estimado" : "exacto") : "la plataforma no lo informa";
+  let btn;
+  if (o.restricted === "premium") btn = `<button class="btn btn-sm" disabled>${icon("lock")}Premium</button>`;
+  else if (o.restricted === "too_large") btn = `<button class="btn btn-sm" disabled>${icon("lock")}Excede el límite</button>`;
+  else btn = `<button class="btn ${highlight ? "btn-primary" : ""} btn-sm" data-download="${esc(o.id)}" data-token="${esc(token)}">${icon("download")}Descargar</button>`;
+  return `<div class="option" ${highlight ? 'style="border-color:var(--border-strong)"' : ""}>
+    <div class="option-main"><div class="option-label">${esc(o.kind === "audio" ? o.label : `${o.ext.toUpperCase()} ${o.label}`)}
+      ${o.original ? '<span class="pill orig">Original</span>' : ""}<span class="pill">${esc(o.ext)}</span>
+      ${o.restricted === "premium" ? '<span class="pill lock">Premium</span>' : ""}</div>
+      <div class="option-sub">${esc(sub)}</div></div>
+    <div class="option-size">${esc(size)}<small>${esc(sizeNote)}</small></div>${btn}</div>`;
+}
+
+function resultCard(r) {
+  const el = document.createElement("article");
+  el.className = "result-card";
+  const p = r.platform || {};
+  const dur = fmt.duration(r.duration);
+  const best = r.options.find((o) => o.original && o.kind === "video") || r.options.find((o) => o.kind !== "audio");
+  const groups = KIND_TABS.map((t) => ({ ...t, items: r.options.filter((o) => o.kind === t.key) })).filter((g) => g.items.length);
+  const prefId = preferredOptionId(r.options);
+  const firstTab = groups.find((g) => g.items.some((o) => o.id === prefId))?.key || groups[0]?.key;
+  el.innerHTML = `
+    <div class="result-media">
+      ${r.thumbnail ? `<img src="${esc(r.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
+      <div class="ph" ${r.thumbnail ? "hidden" : ""}>${icon("play")}</div>
+      <div class="media-badges"><span class="tag" style="color:${esc(p.color || "#fff")}">${brand(p.key)}<span style="color:var(--text)">${esc(p.name || "")}</span></span>
+        <span class="tag">${esc(r.content_type?.label || "Video")}</span></div>
+      ${dur ? `<span class="tag duration">${icon("clock")}${dur}</span>` : ""}
+    </div>
+    <div class="result-body">
+      <h2 class="result-title">${esc(r.title || "Sin título")}</h2>
+      <div class="result-meta">
+        ${r.uploader ? `<span>${icon("user")}${esc(r.uploader)}</span>` : ""}
+        <span>${brand(p.key)}${esc(p.name || "")}</span>
+        ${dur ? `<span>${icon("clock")}${dur}</span>` : ""}
+        ${best?.width && best?.height ? `<span>${icon("film")}Hasta ${best.width}×${best.height}</span>` : ""}
+        ${best?.size_bytes ? `<span>${icon("download")}${best.size_approx ? "≈ " : ""}${fmt.bytes(best.size_bytes)} (máx.)</span>` : ""}
+        <span>${icon("layers")}${[...new Set(r.options.map((o) => o.ext.toUpperCase()))].join(", ")}</span>
+      </div>
+      ${groups.length > 1 ? `<div class="tabs" role="tablist">${groups.map((g) =>
+        `<button class="tab" role="tab" data-tab="${g.key}" aria-selected="${g.key === firstTab}">${icon(g.icon)}${g.label} <span class="count">${g.items.length}</span></button>`).join("")}</div>` : ""}
+      ${groups.map((g) => `<div class="options" data-panel="${g.key}" ${g.key === firstTab ? "" : "hidden"}>${g.items.map((o) => optionRow(o, r.token, o.id === prefId)).join("")}</div>`).join("")}
+      ${r.too_long ? `<div class="notice">${icon("alert")}<div>Este video supera la duración máxima permitida por el servidor.</div></div>` : ""}
+      ${p.notes ? `<div class="notice info">${icon("info")}<div>${esc(p.notes)}</div></div>` : ""}
+      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+        ${navigator.share ? `<button class="btn btn-ghost btn-sm" data-share-url="${esc(r.url)}">${icon("share")}Compartir enlace</button>` : ""}
+        <a class="btn btn-ghost btn-sm" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${icon("external")}Ver original</a>
+      </div>
+    </div>`;
+  const img = el.querySelector("img");
+  if (img) img.addEventListener("error", () => { img.remove(); el.querySelector(".ph").hidden = false; });
+  return el;
+}
+
+function onResultsClick(e) {
+  const tab = e.target.closest("[data-tab]");
+  if (tab) {
+    const card = tab.closest(".result-card");
+    $$("[data-tab]", card).forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+    $$("[data-panel]", card).forEach((p) => (p.hidden = p.dataset.panel !== tab.dataset.tab));
+    return;
+  }
+  const dl = e.target.closest("[data-download]");
+  if (dl) { startDownload(dl.dataset.token, dl.dataset.download, dl); return; }
+  const sh = e.target.closest("[data-share-url]");
+  if (sh) navigator.share({ url: sh.dataset.shareUrl }).catch(() => {});
+}
+
+// ------------------------------------------------------------ descargas
+function persistJobIds() {
+  const ids = [...state.jobs.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 30).map((j) => j.id);
+  localStorage.setItem("vdp:jobs", JSON.stringify(ids));
+}
+
+async function startDownload(token, optionId, btn) {
+  btn.disabled = true;
+  const original = btn.innerHTML;
+  btn.innerHTML = `<span class="spinner"></span>Preparando…`;
+  try {
+    const { job, deduplicated } = await api("/api/downloads", { method: "POST", body: { token, option_id: optionId } });
+    upsertJob(job);
+    if (deduplicated) toast(job.status === "completed" ? "Este archivo ya estaba listo: no se descargó de nuevo." : "Esta descarga ya está en curso.", "info");
+    else toast("Descarga agregada a la cola.", "ok", 2500);
+    if (state.prefs.dock) { sessionStorage.removeItem("vdp:dock-hidden"); }
+    if (job.status === "completed") onCompleted(job, true);
+    ensurePolling();
+    renderDock();
+  } catch (err) {
+    if (err.code === "analysis_expired") toast("El análisis expiró. Vuelve a analizar el enlace.", "err");
+    else toast(err.message, "err", 6000);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = original;
+  }
+}
+
+function upsertJob(job) {
+  const prev = state.jobs.get(job.id);
+  state.jobs.set(job.id, job);
+  persistJobIds();
+  if (prev && ACTIVE.has(prev.status) && job.status === "completed") onCompleted(job, false);
+  if (prev && ACTIVE.has(prev.status) && job.status === "failed") toast(`Falló: ${job.title || "descarga"} — ${job.error || ""}`, "err", 6000);
+}
+
+function onCompleted(job, immediate) {
+  toast(`Listo: ${job.title || job.file_name}`, "ok");
+  if (state.prefs.autosave) saveFile(job);
+  if (!immediate && state.prefs.notify && "Notification" in window && Notification.permission === "granted" && document.hidden) {
+    new Notification("Descarga lista", { body: job.title || job.file_name, icon: "/img/logo.svg" });
+  }
+}
+
+function saveFile(job) {
+  const a = document.createElement("a");
+  a.href = job.download_url;
+  a.download = job.file_name || "";
+  a.rel = "noopener";
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+async function shareFile(job, btn) {
+  // Útil en iPhone: abre la hoja de compartir con "Guardar video" en Fotos.
+  btn.disabled = true;
+  try {
+    const res = await fetch(job.download_url, { credentials: "same-origin" });
+    const blob = await res.blob();
+    const file = new File([blob], job.file_name, { type: blob.type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: job.title || "" });
+    else saveFile(job);
+  } catch (e) { if (e.name !== "AbortError") toast("No se pudo compartir el archivo; usa Guardar.", "err"); }
+  finally { btn.disabled = false; }
+}
+
+function ensurePolling() {
+  if (state.pollTimer) return;
+  const tick = async () => {
+    const active = [...state.jobs.values()].filter((j) => ACTIVE.has(j.status));
+    if (!active.length) { state.pollTimer = null; return; }
+    try {
+      const { items } = await api(`/api/downloads?ids=${active.map((j) => j.id).join(",")}`);
+      items.forEach(upsertJob);
+      const returned = new Set(items.map((j) => j.id));
+      active.filter((j) => !returned.has(j.id)).forEach((j) => state.jobs.delete(j.id));
+    } catch { /* reintenta en el siguiente ciclo */ }
+    renderJobs();
+    state.pollTimer = setTimeout(tick, document.hidden ? 4000 : 1000);
+  };
+  state.pollTimer = setTimeout(tick, 400);
+}
+
+async function restoreJobs() {
+  const ids = JSON.parse(localStorage.getItem("vdp:jobs") || "[]").filter((i) => /^[a-f0-9]{32}$/.test(i));
+  try {
+    const [{ items: active }, { items: known }] = await Promise.all([
+      api("/api/downloads"), ids.length ? api(`/api/downloads?ids=${ids.join(",")}`) : Promise.resolve({ items: [] })]);
+    [...known, ...active].forEach((j) => state.jobs.set(j.id, j));
+  } catch { /* sin conexión */ }
+  renderJobs();
+  ensurePolling();
+}
+
+function jobStats(j) {
+  const parts = [];
+  if (ACTIVE.has(j.status)) {
+    if (j.status === "queued") parts.push(j.queue_position ? `Posición ${j.queue_position} en la cola` : "Esperando turno…");
+    else if (j.status === "processing") parts.push("Uniendo / convirtiendo con FFmpeg…");
+    else {
+      parts.push(`${Math.round(j.progress || 0)} %`);
+      parts.push(`${fmt.bytes(j.downloaded_bytes)}${j.total_bytes ? ` de ${fmt.bytes(j.total_bytes)}` : ""}`);
+      if (j.speed) parts.push(fmt.speed(j.speed));
+      if (j.eta) parts.push(`quedan ${fmt.eta(j.eta)}`);
+    }
+  } else if (j.status === "completed") {
+    parts.push(fmt.bytes(j.file_size));
+  }
+  return parts;
+}
+
+function jobActions(j, compact = false) {
+  const out = [];
+  if (ACTIVE.has(j.status)) out.push(`<button class="btn btn-ghost btn-sm" data-cancel="${j.id}">${icon("x")}Cancelar</button>`);
+  if (j.status === "completed") {
+    out.push(`<a class="btn btn-primary btn-sm" href="${esc(j.download_url)}" download="${esc(j.file_name || "")}">${icon("download")}Guardar</a>`);
+    if (!compact && navigator.canShare && (j.file_size || 0) < 150 * 1024 * 1024) out.push(`<button class="btn btn-sm" data-sharefile="${j.id}">${icon("share")}Compartir</button>`);
+  }
+  if (["failed", "canceled", "expired"].includes(j.status)) out.push(`<button class="btn btn-sm" data-retry="${j.id}">${icon("retry")}Reintentar</button>`);
+  return out.join("");
+}
+
+function progressBar(j) {
+  if (!ACTIVE.has(j.status)) return "";
+  const indet = j.status === "queued" || j.status === "processing" || !j.total_bytes;
+  return `<div class="progress ${indet && !j.progress ? "indet" : ""}"><div style="width:${Math.min(100, j.progress || 0)}%"></div></div>`;
+}
+
+function renderDownloads() {
+  const list = $("#dl-list");
+  const jobs = [...state.jobs.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  if (!jobs.length) {
+    list.innerHTML = `<div class="empty">${icon("download")}<p>Aún no tienes descargas en esta sesión.</p><a class="btn btn-primary" href="#/">Analizar un video</a></div>`;
+    return;
+  }
+  list.innerHTML = jobs.map((j) => {
+    const p = platformOf(j.platform);
+    return `<div class="dl-item" data-job="${j.id}">
+      <div class="dl-icon" style="--c:${esc(p.color)}">${brand(p.key)}</div>
+      <div class="dl-main"><div class="dl-title" title="${esc(j.title)}">${esc(j.title || j.url)}</div>
+        <div class="dl-sub"><span class="st-${j.status}">${STATUS[j.status] || j.status}</span><span>${esc(j.option_label)}</span><span>${esc(p.name)}</span>${j.file_name ? `<span>${esc(j.file_name)}</span>` : ""}</div>
+        ${progressBar(j)}
+        <div class="dl-stats">${jobStats(j).map((s) => `<span>${esc(s)}</span>`).join("")}</div>
+        ${j.error && j.status !== "completed" ? `<div class="dl-error">${esc(j.error)}</div>` : ""}
+      </div>
+      <div class="dl-actions">${jobActions(j)}</div></div>`;
+  }).join("");
+}
+
+function renderDock() {
+  const jobs = [...state.jobs.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const recent = jobs.filter((j) => ACTIVE.has(j.status) || (j.status === "completed" && Date.now() - new Date(j.finished_at || 0) < 10 * 60e3)).slice(0, 5);
+  const activeCount = jobs.filter((j) => ACTIVE.has(j.status)).length;
+  const badge = $("#dl-count");
+  badge.hidden = !activeCount;
+  badge.textContent = activeCount;
+  const onDownloads = (location.hash || "#/") === "#/descargas";
+  const dock = $("#dock");
+  dock.hidden = !state.prefs.dock || onDownloads || !recent.length || sessionStorage.getItem("vdp:dock-hidden") === "1";
+  if (dock.hidden) return;
+  $("#dock-title").textContent = activeCount ? `${activeCount} descarga${activeCount > 1 ? "s" : ""} en curso` : "Descargas listas";
+  $("#dock-body").innerHTML = recent.map((j) => `<div class="mini" data-job="${j.id}">
+      <div class="row"><b title="${esc(j.title)}">${esc(j.title || j.option_label)}</b><span>${ACTIVE.has(j.status) && j.status === "running" ? `${Math.round(j.progress)} %` : STATUS[j.status]}</span></div>
+      ${progressBar(j)}
+      <div class="row" style="margin-top:6px;color:var(--faint)"><span>${esc(j.option_label)} · ${esc(jobStats(j).slice(1, 3).join(" · ") || fmt.bytes(j.file_size))}</span></div>
+      <div class="dl-actions" style="margin-top:8px;justify-content:flex-start">${jobActions(j, true)}</div></div>`).join("");
+}
+
+function renderJobs() {
+  renderDock();
+  if (!$('[data-view="downloads"]').hidden) renderDownloads();
+}
+
+async function onJobAction(e) {
+  const c = e.target.closest("[data-cancel]");
+  const r = e.target.closest("[data-retry]");
+  const s = e.target.closest("[data-sharefile]");
+  try {
+    if (c) { c.disabled = true; const { job } = await api(`/api/downloads/${c.dataset.cancel}/cancel`, { method: "POST" }); upsertJob(job); }
+    if (r) { r.disabled = true; const { job } = await api(`/api/downloads/${r.dataset.retry}/retry`, { method: "POST" }); upsertJob(job); ensurePolling(); toast("Reintentando la descarga…", "info", 2500); }
+    if (s) shareFile(state.jobs.get(s.dataset.sharefile), s);
+  } catch (err) { toast(err.message, "err"); }
+  renderJobs();
+}
+
+// ------------------------------------------------------------ historial
+async function loadHistory(reset) {
+  if (reset) state.historyPage = 1;
+  const wrap = $("#history-wrap");
+  if (reset) wrap.innerHTML = `<div class="empty"><span class="spinner" style="display:inline-block"></span></div>`;
+  try {
+    const data = await api(`/api/history?page=${state.historyPage}&size=20`);
+    const rows = data.items.map((j) => {
+      const p = platformOf(j.platform);
+      return `<tr data-row="${j.id}">
+        <td class="title-cell"><div title="${esc(j.title)}">${esc(j.title || j.url)}</div><small>${esc(j.option_label)}</small></td>
+        <td data-label="Plataforma"><span style="color:${esc(p.color)};display:inline-flex;gap:6px;align-items:center">${brand(p.key)}<span style="color:var(--text)">${esc(p.name)}</span></span></td>
+        <td data-label="Fecha">${fmt.date(j.created_at)}</td>
+        <td data-label="Archivo" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(j.file_name || "—")}</td>
+        <td data-label="Tamaño">${fmt.bytes(j.file_size ?? j.estimated_bytes)}</td>
+        <td data-label="Estado"><span class="chip ${j.status}">${STATUS[j.status] || j.status}</span></td>
+        <td style="text-align:right;white-space:nowrap">
+          ${j.status === "completed" ? `<a class="btn btn-sm" href="${esc(j.download_url)}" download title="Guardar">${icon("download")}</a>` : ""}
+          ${["failed", "canceled", "expired"].includes(j.status) ? `<button class="btn btn-sm" data-retry="${j.id}" title="Reintentar">${icon("retry")}</button>` : ""}
+          <button class="btn btn-ghost btn-sm" data-delete="${j.id}" title="Borrar del historial" aria-label="Borrar">${icon("trash")}</button></td></tr>`;
+    }).join("");
+    if (reset) {
+      wrap.innerHTML = data.items.length ? `<table class="hist-table"><thead><tr><th>Video</th><th>Plataforma</th><th>Fecha</th><th>Archivo</th><th>Tamaño</th><th>Estado</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+        : `<div class="empty">${icon("history")}<p>El historial está vacío.</p></div>`;
+    } else {
+      $("tbody", wrap)?.insertAdjacentHTML("beforeend", rows);
+    }
+    $("#history-more").hidden = !data.has_more;
+    $("#clear-history").hidden = !data.items.length && reset;
+  } catch (err) {
+    wrap.innerHTML = `<div class="empty">${icon("alert")}<p>${esc(err.message)}</p></div>`;
+  }
+}
+
+async function onHistoryClick(e) {
+  const del = e.target.closest("[data-delete]");
+  if (del) {
+    try {
+      await api(`/api/history/${del.dataset.delete}`, { method: "DELETE" });
+      del.closest("tr").remove();
+      state.jobs.delete(del.dataset.delete); persistJobIds(); renderJobs();
+      if (!$("#history-wrap tbody tr")) loadHistory(true);
+    } catch (err) { toast(err.message, "err"); }
+    return;
+  }
+  if (e.target.closest("[data-retry]")) { await onJobAction(e); loadHistory(true); }
+}
+
+// ------------------------------------------------------------ configuración
+async function openSettings() {
+  const node = $("#settings-tpl").content.cloneNode(true);
+  document.body.append(node);
+  const root = document.body.lastElementChild;
+  hydrateIcons(root);
+  const close = () => { root.remove(); document.removeEventListener("keydown", onKey); $("#settings-btn").focus(); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  root.addEventListener("click", (e) => { if (e.target === root || e.target.closest("button[data-close]")) close(); });
+  const p = state.prefs;
+  $("#s-autosave", root).checked = p.autosave;
+  $("#s-notify", root).checked = p.notify;
+  $("#s-quality", root).value = p.quality;
+  $("#s-dock", root).checked = p.dock;
+  $("#s-autosave", root).onchange = (e) => { p.autosave = e.target.checked; savePrefs(); };
+  $("#s-quality", root).onchange = (e) => { p.quality = e.target.value; savePrefs(); };
+  $("#s-dock", root).onchange = (e) => { p.dock = e.target.checked; savePrefs(); renderDock(); };
+  $("#s-notify", root).onchange = async (e) => {
+    if (e.target.checked && "Notification" in window) {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") { e.target.checked = false; toast("El navegador no permitió las notificaciones.", "err"); }
+    } else if (e.target.checked) { e.target.checked = false; toast("Tu navegador no admite notificaciones.", "err"); }
+    p.notify = e.target.checked; savePrefs();
+  };
+  $(".modal [data-close]", root).focus();
+  try {
+    state.me = await api("/api/me");
+    const m = state.me;
+    $("#s-plan", root).textContent = m.plan.name === "premium" ? "Premium" : "Gratuito";
+    $("#s-usage", root).textContent = `${m.downloads_today} / ${m.plan.daily_downloads}`;
+    $("#s-meter", root).style.width = `${Math.min(100, (m.downloads_today / m.plan.daily_downloads) * 100)}%`;
+  } catch { /* opcional */ }
+}
+
+// ------------------------------------------------------------ anuncios
+function renderAds(slots) {
+  $$("[data-ad]").forEach((el) => {
+    const slot = el.dataset.ad;
+    if (!slots.includes(slot)) { el.hidden = true; el.innerHTML = ""; return; }
+    el.hidden = false;
+    el.innerHTML = `<div class="ad-wrap"><iframe title="Publicidad" src="/api/ad/${encodeURIComponent(slot)}" loading="lazy"
+      sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe></div>`;
+  });
+}
+
+// ------------------------------------------------------------ pegar / multi
+async function onPaste() {
+  const target = $("#url-multi").hidden ? $("#url-input") : $("#url-multi");
+  try {
+    if (!navigator.clipboard?.readText) throw new Error("no-clipboard");
+    const text = (await navigator.clipboard.readText()).trim();
+    if (!text) { toast("El portapapeles está vacío.", "info"); return; }
+    target.value = target === $("#url-multi") && target.value ? `${target.value.trim()}\n${text}` : text;
+    updateDetectChip();
+    setError(null);
+    const p = detectPlatform(text);
+    if (target === $("#url-input") && p && !p.unknown) $("#analyze-form").requestSubmit();
+  } catch {
+    target.focus();
+    toast("Tu navegador no permite leer el portapapeles: mantén presionado el campo y elige “Pegar”.", "info", 5000);
+  }
+}
+
+function toggleMulti() {
+  const single = $("#url-input"), multi = $("#url-multi");
+  const toMulti = multi.hidden;
+  if (toMulti) { multi.value = single.value; } else { single.value = multi.value.split(/\s+/).filter(Boolean)[0] || ""; }
+  multi.hidden = !toMulti; single.hidden = toMulti;
+  $("#multi-toggle span:last-child").textContent = toMulti ? "Un solo enlace" : "Varios enlaces";
+  (toMulti ? multi : single).focus();
+  updateDetectChip();
+}
+
+// ------------------------------------------------------------ arranque
+async function init() {
+  $("#year").textContent = new Date().getFullYear();
+  hydrateIcons();
+  $("#analyze-form").addEventListener("submit", onAnalyze);
+  $("#paste-btn").addEventListener("click", onPaste);
+  $("#multi-toggle").addEventListener("click", toggleMulti);
+  $("#url-input").addEventListener("input", () => { updateDetectChip(); setError(null); });
+  $("#url-multi").addEventListener("input", updateDetectChip);
+  $("#results").addEventListener("click", onResultsClick);
+  $("#dl-list").addEventListener("click", onJobAction);
+  $("#dock-body").addEventListener("click", onJobAction);
+  $("#history-wrap").addEventListener("click", onHistoryClick);
+  $("#history-more").addEventListener("click", () => { state.historyPage++; loadHistory(false); });
+  $("#clear-history").addEventListener("click", async () => {
+    if (!confirm("¿Borrar todo el historial? Las descargas en curso se cancelarán.")) return;
+    try { await api("/api/history", { method: "DELETE" }); state.jobs.clear(); persistJobIds(); renderJobs(); loadHistory(true); toast("Historial borrado.", "ok"); }
+    catch (err) { toast(err.message, "err"); }
+  });
+  $("#settings-btn").addEventListener("click", openSettings);
+  $("#dock-close").addEventListener("click", () => { sessionStorage.setItem("vdp:dock-hidden", "1"); renderDock(); });
+  $("#menu-btn").addEventListener("click", () => {
+    const open = $("#nav").classList.toggle("open");
+    $("#menu-btn").setAttribute("aria-expanded", String(open));
+  });
+  window.addEventListener("hashchange", route);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && state.pollTimer) { clearTimeout(state.pollTimer); state.pollTimer = null; ensurePolling(); } });
+
+  // Enlace compartido hacia la app (?url=...) — p. ej. desde la hoja de compartir del móvil
+  const shared = new URLSearchParams(location.search).get("url") || new URLSearchParams(location.search).get("text");
+  await loadPlatforms();
+  route();
+  restoreJobs();
+  api("/api/me").then((me) => {
+    state.me = me;
+    $("#ttl-label").textContent = me.limits.file_ttl_minutes;
+    renderAds(me.ads || []);
+  }).catch(() => {});
+  if (shared) {
+    $("#url-input").value = shared;
+    history.replaceState(null, "", location.pathname + location.hash);
+    updateDetectChip();
+    $("#analyze-form").requestSubmit();
+  }
+}
+
+init();

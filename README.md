@@ -1,0 +1,195 @@
+# Video Downloader Pro
+
+Plataforma web para descargar videos **públicos** a partir de enlaces de redes sociales. Detecta la plataforma,
+consulta los formatos que realmente existen, y descarga en segundo plano con progreso en vivo, cancelación,
+reintentos, deduplicación y entrega por streaming (con reanudación por `Range`).
+
+> **Uso responsable.** La herramienta solo procesa contenido público sin iniciar sesión, nunca pide
+> contraseñas ni usa cookies de terceros, y rechaza contenido con DRM, privado, de pago o en vivo.
+> Algunas plataformas (YouTube en particular) prohíben en sus términos descargar fuera de sus apps salvo
+> permiso del titular: el operador del servicio decide qué adaptadores activar desde `/admin`.
+
+## Contenido
+
+- [Arquitectura](#arquitectura)
+- [Instalación local](#instalación-local)
+- [Variables de entorno](#variables-de-entorno)
+- [Producción](#producción) → detalles en [docs/DEPLOY.md](docs/DEPLOY.md)
+- [API](docs/API.md)
+- [Pruebas](#pruebas)
+- [Estado de las plataformas](#estado-de-las-plataformas)
+
+## Arquitectura
+
+```
+frontend/                  HTML + CSS + JS (módulos ES, sin compilación)
+  index.html, js/app.js      inicio, resultados, descargas, historial, configuración
+  admin.html, js/admin.js    panel administrativo
+  privacy.html, terms.html   páginas legales (plantillas)
+backend/app/
+  main.py                    FastAPI: middleware de seguridad, manejo de errores, archivos estáticos
+  core/config.py             configuración (variables VDP_*)
+  core/db.py                 modelos SQLAlchemy: users, jobs, error_logs, settings, ip_blocks, analyze_logs
+  core/urlguard.py           validación de URL + protección SSRF (DNS y filtro de salida por hilo)
+  core/security.py           límite de solicitudes, cookies firmadas, sesión admin, CSRF, bloqueos de IP
+  platforms/base.py          contrato del adaptador
+  platforms/registry.py      detector de plataformas + adaptadores (TikTok, YouTube, Facebook, ...)
+  services/metadata.py       servicio de metadatos y construcción de opciones reales (yt-dlp)
+  services/downloader.py     servicio de descarga (hooks de progreso, cancelación, límites)
+  services/fileproc.py       procesador de archivos (FFmpeg sin shell, validación con ffprobe)
+  services/jobs.py           administrador de trabajos: cola con prioridad, concurrencia, limpieza
+  services/access.py         reglas de acceso: planes, cuotas, deduplicación, enlaces cortos
+  services/settings_service.py  configuración editable en caliente (límites, planes, anuncios, adaptadores)
+  services/errors.py         registro de errores (archivo rotativo + BD) y mensajes claros
+  api/public.py, api/admin.py   rutas REST
+tests/                     pruebas unitarias, de seguridad y de extremo a extremo con medios reales
+scripts/verify_platforms.py  verificación real de plataformas desde el servidor
+deploy/nginx.conf, Dockerfile, docker-compose.yml
+```
+
+**Flujo:** `POST /api/analyze` → validación + SSRF → detector → adaptador → yt-dlp extrae metadatos
+(sin descargar) → se construyen las opciones a partir de los formatos reales → `POST /api/downloads`
+crea un trabajo → la cola lo ejecuta en un hilo (yt-dlp + FFmpeg) → el cliente consulta el progreso →
+`GET /api/downloads/{id}/file` transmite el archivo → la limpieza lo borra al vencer el TTL.
+
+**Decisiones importantes**
+
+- **yt-dlp como librería** (no por línea de comandos) y restringido con `allowed_extractors` al extractor
+  de cada plataforma: un enlace de TikTok nunca puede activar el extractor genérico.
+- **Sin credenciales:** `cookiefile`, `cookiesfrombrowser`, `username`, `password`, `usenetrc` desactivados;
+  `allow_unplayable_formats=False` (nunca DRM); sin descargadores externos ni código remoto.
+- **SSRF en dos capas:** la URL se valida y su DNS debe resolver a IP pública; además, mientras yt-dlp
+  trabaja, `socket.getaddrinfo` se filtra en ese hilo para que redirecciones, CDNs o segmentos HLS
+  tampoco puedan llegar a `127.0.0.1`, `10.0.0.0/8`, `169.254.169.254`, etc. (protege también contra
+  DNS rebinding).
+- **Nada inventado:** tamaño exacto si la plataforma lo da; si no, estimado a partir del bitrate real
+  (marcado “≈”); si tampoco hay bitrate, “Tamaño desconocido”.
+- **Streaming:** `FileResponse` envía el archivo por bloques y admite `Range` (descargas reanudables);
+  nginx está configurado sin buffer para esas rutas.
+- **Deduplicación:** el mismo enlace + la misma opción reutiliza el archivo ya procesado (incluso entre
+  usuarios) mientras no expire, y una petición repetida devuelve el trabajo en curso.
+
+## Instalación local
+
+Requisitos: Python 3.11+, FFmpeg (`ffmpeg` y `ffprobe`). Recomendado: [Deno](https://deno.com) (yt-dlp
+lo usa para algunos formatos de YouTube; si no está, intenta con Node.js).
+
+```bash
+python3 -m venv .venv
+```
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+```
+
+```bash
+cp .env.example .env
+```
+
+Edita `.env` (para desarrollo basta con `VDP_ENVIRONMENT=development` y una `VDP_ADMIN_PASSWORD`), luego:
+
+```bash
+cd backend && ../.venv/bin/uvicorn app.main:app --reload --port 8000
+```
+
+Abre <http://localhost:8000> (la app) y <http://localhost:8000/admin> (el panel). La documentación
+interactiva de la API está en <http://localhost:8000/api/docs>.
+
+## Variables de entorno
+
+| Variable | Por defecto | Descripción |
+|---|---|---|
+| `VDP_ENVIRONMENT` | `development` | `production` exige clave secreta fuerte y prohíbe el adaptador de pruebas |
+| `VDP_SECRET_KEY` | — | **Obligatoria en producción** (≥ 32 caracteres). Firma cookies y tokens |
+| `VDP_ADMIN_PASSWORD` | vacío | Contraseña del panel `/admin`; vacío = panel deshabilitado |
+| `VDP_COOKIE_SECURE` | `false` | `true` con HTTPS (cookies `Secure` y HSTS) |
+| `VDP_TRUST_PROXY_HEADERS` | `false` | `true` detrás de nginx para leer la IP real (`X-Forwarded-For`) |
+| `VDP_DATABASE_URL` | `sqlite:///data/app.db` | Cualquier URL de SQLAlchemy (SQLite o PostgreSQL) |
+| `VDP_DATA_DIR` / `VDP_DOWNLOADS_DIR` / `VDP_LOG_FILE` | `data/…` | Rutas de datos, archivos temporales y log rotativo |
+| `VDP_MAX_CONCURRENT_JOBS` | `3` | Descargas simultáneas (editable en /admin) |
+| `VDP_MAX_QUEUE_SIZE` | `100` | Máximo de trabajos en cola |
+| `VDP_MAX_FILESIZE_MB` | `2048` | Tamaño máximo por archivo |
+| `VDP_MAX_DURATION_SECONDS` | `10800` | Duración máxima del video |
+| `VDP_JOB_TIMEOUT_SECONDS` | `1800` | Tiempo máximo de procesamiento por trabajo |
+| `VDP_FILE_TTL_MINUTES` | `60` | Minutos que se conserva cada archivo |
+| `VDP_STORAGE_QUOTA_MB` | `20480` | Si se supera, no se aceptan trabajos nuevos |
+| `VDP_ANALYZE_CACHE_MINUTES` | `20` | Caché de análisis por enlace |
+| `VDP_ENABLE_TEST_ADAPTER` | `false` | Solo pruebas automatizadas (habilita 127.0.0.1) |
+
+Los límites de solicitudes, planes (gratuito/premium), publicidad y adaptadores se editan en `/admin`
+y se guardan en la tabla `settings`.
+
+## Producción
+
+```bash
+cp .env.example .env
+```
+
+Completa `VDP_SECRET_KEY`, `VDP_ADMIN_PASSWORD`, coloca los certificados en `deploy/certs/` y:
+
+```bash
+docker compose up -d --build
+```
+
+Después, verifica las plataformas desde el propio servidor (ver abajo). Guía completa, dimensionamiento
+y escalado: [docs/DEPLOY.md](docs/DEPLOY.md).
+
+## Pruebas
+
+```bash
+.venv/bin/python -m pytest -q tests
+```
+
+Resultado en el entorno de desarrollo: **116 pruebas superadas, 13 omitidas** (las omitidas son las
+pruebas en vivo, que requieren internet). Cubren:
+
+- **Seguridad:** 15 rangos de IP privadas/reservadas, 15 tipos de URL maliciosas (esquemas `file:`,
+  `javascript:`, credenciales en la URL, puertos, IP directas, dominios internos), DNS rebinding,
+  filtro de salida por hilo, cabeceras CSP, CSRF del panel, bloqueo de IP, límite de solicitudes.
+- **Detector:** 21 formatos de enlace (Shorts, Reels, Watch, posts, clips, VODs, enlaces cortos) y que
+  cada extractor de yt-dlp referenciado exista y acepte el enlace.
+- **Opciones:** selección de formatos, fusión video+audio, “sin audio”, MP3, exclusión de DRM y
+  storyboards, sin resoluciones inventadas, tamaño desconocido conservado como desconocido.
+- **Extremo a extremo con medios reales:** FFmpeg genera un HLS (360p combinado y 720p con audio
+  separado) servido por HTTP local; se analiza con yt-dlp real y se descargan las 5 opciones,
+  comprobando con `ffprobe` resolución, presencia/ausencia de audio y códec MP3; además `Range`,
+  deduplicación, aislamiento entre usuarios, progreso en vivo, cancelación + reintento, contenido 403,
+  enlace sin video, historial y borrado, limpieza por TTL y verificación de adaptadores.
+
+Pruebas en vivo contra las plataformas reales (con enlaces que tengas derecho a descargar):
+
+```bash
+VDP_LIVE=1 VDP_LIVE_TIKTOK=https://... VDP_LIVE_YOUTUBE=https://... VDP_LIVE_FACEBOOK=https://... VDP_LIVE_INSTAGRAM=https://... .venv/bin/python -m pytest tests/test_live_platforms.py -v
+```
+
+Marcar plataformas como verificadas en el servidor de producción (también desde `/admin → Plataformas`):
+
+```bash
+python scripts/verify_platforms.py tiktok=https://www.tiktok.com/@cuenta/video/123 youtube=https://youtu.be/ID
+```
+
+## Estado de las plataformas
+
+| Plataforma | Adaptador | Estado | Notas |
+|---|---|---|---|
+| TikTok | `TikTok`, `vm.tiktok` | Implementado, **pendiente de verificación en vivo** | Solo videos públicos |
+| YouTube / Shorts | `youtube` | Implementado, **pendiente de verificación en vivo** | Sus términos limitan la descarga; requiere Deno/Node para algunos formatos |
+| Facebook / Watch / Reels | `facebook`, `facebook:reel` | Implementado, **pendiente de verificación en vivo** | Solo público; `fb.watch` se expande de forma segura |
+| Instagram (Reels, posts) | `Instagram` | Implementado, **pendiente de verificación en vivo** | Instagram exige sesión para gran parte del contenido: sin cookies, solo funciona lo que sirva anónimamente |
+| X (Twitter) | `twitter` | Implementado, pendiente | Solo publicaciones públicas |
+| Vimeo | `vimeo` | Implementado, pendiente | Sin videos con contraseña ni de pago |
+| Dailymotion | `dailymotion` | Implementado, pendiente | |
+| Reddit | `Reddit` | Implementado, pendiente | `redd.it` se expande de forma segura |
+| Pinterest | `Pinterest` | Implementado, pendiente | `pin.it` se expande de forma segura |
+| Twitch (clips/VOD) | `twitch:clips`, `twitch:vod` | **Desactivado por defecto** | Actívalo solo para contenido que el titular permita descargar; directos no |
+
+**Por qué “pendiente”:** el entorno donde se desarrolló bloquea por red todas estas plataformas, así que
+no fue posible ejecutar una descarga real contra ninguna de ellas. Lo verificado allí es todo el sistema
+con medios reales servidos localmente y que cada extractor reconoce los enlaces. La aplicación muestra
+“EN VERIFICACIÓN” en cada plataforma hasta que pase la verificación real en tu servidor
+(`scripts/verify_platforms.py` o `/admin`); solo entonces aparece como “VERIFICADA”.
+
+**Alternativas oficiales** cuando una plataforma no permita descargar: la opción “Guardar video” de
+TikTok (si el creador la habilitó), las descargas sin conexión de YouTube Premium, “Descargar tus datos”
+de Meta (Facebook/Instagram) para tu propio contenido, o el botón de descarga de Vimeo cuando el autor lo
+activa.

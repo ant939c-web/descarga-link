@@ -1,1 +1,156 @@
-<!doctype html><title>x</title>
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Video Downloader Pro — Descarga videos fácilmente</title>
+  <meta name="description" content="Pega el enlace de un video público de TikTok, YouTube, Facebook, Instagram y más, y obtén las opciones de descarga reales disponibles.">
+  <meta name="theme-color" content="#070912">
+  <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/css/app.css">
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <header class="header">
+    <div class="container">
+      <a class="logo" href="#/" aria-label="Video Downloader Pro, inicio">
+        <span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M6 20h12"/></svg></span>
+        <span class="logo-full">Video Downloader <span style="color:var(--violet-2)">Pro</span><small>RÁPIDO · SEGURO</small></span><span class="logo-short">VD <span style="color:var(--violet-2)">Pro</span></span>
+      </a>
+      <nav class="nav" id="nav" aria-label="Principal">
+        <a href="#/" data-route="home">Inicio</a>
+        <a href="#/plataformas" data-route="platforms">Plataformas</a>
+        <a href="#/descargas" data-route="downloads">Descargas</a>
+        <a href="#/historial" data-route="history">Historial</a>
+      </nav>
+      <div class="header-actions">
+        <a class="icon-btn" href="#/descargas" title="Descargas" aria-label="Descargas" id="dl-btn" data-icon="download"><span class="badge-dot" id="dl-count" hidden>0</span></a>
+        <a class="icon-btn" href="#/historial" title="Historial" aria-label="Historial" data-icon="history"></a>
+        <button class="icon-btn" id="settings-btn" title="Configuración" aria-label="Configuración" data-icon="settings"></button>
+        <button class="icon-btn menu-btn" id="menu-btn" aria-label="Abrir menú" aria-expanded="false" aria-controls="nav" data-icon="menu"></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="app">
+    <!-- INICIO -->
+    <div data-view="home">
+      <section class="hero">
+        <div class="container">
+          <span class="eyebrow"><span class="dot"></span>Sin registro · Sin contraseñas · Archivos temporales</span>
+          <h1>DESCARGA VIDEOS <span class="grad">FÁCILMENTE</span></h1>
+          <p class="lead">Pega el enlace de tu video y obtén las opciones de descarga disponibles.</p>
+
+          <form class="search-card" id="analyze-form" novalidate>
+            <div class="search-row">
+              <label class="input-wrap">
+                <span class="sr-only">Enlace del video</span>
+                <span data-icon="link" id="input-icon"></span>
+                <input class="url-input" id="url-input" name="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+                       placeholder="https://www.tiktok.com/@usuario/video/…" required>
+                <textarea class="url-input" id="url-multi" rows="4" hidden placeholder="Pega varios enlaces, uno por línea (máximo 10)"></textarea>
+              </label>
+              <div class="search-actions">
+                <button type="button" class="btn btn-lg" id="paste-btn"><span data-icon="clipboard"></span>PEGAR</button>
+                <button type="submit" class="btn btn-primary btn-lg" id="analyze-btn"><span data-icon="search"></span><span class="lbl">ANALIZAR VIDEO</span></button>
+              </div>
+            </div>
+            <div class="search-foot">
+              <span class="detect-chip" id="detect-chip" aria-live="polite"></span>
+              <button type="button" class="link-btn" id="multi-toggle"><span data-icon="layers"></span><span>Varios enlaces</span></button>
+            </div>
+          </form>
+          <div id="form-error" class="form-error" role="alert" hidden></div>
+
+          <div class="platform-strip" id="platform-strip" aria-label="Plataformas compatibles"></div>
+          <div class="ad-slot" data-ad="top_banner" hidden></div>
+        </div>
+      </section>
+
+      <div class="container">
+        <div class="results" id="results" aria-live="polite"></div>
+        <div class="ad-slot" data-ad="results" hidden></div>
+      </div>
+
+      <section class="block" id="how">
+        <div class="container">
+          <div class="section-head"><h2>Cómo funciona</h2><p>Tres pasos, sin instalar nada y desde cualquier dispositivo.</p></div>
+          <div class="grid-3">
+            <div class="card"><div class="step-num">1</div><h3>Copia el enlace</h3><p>Usa “Compartir → Copiar enlace” en la app de la red social.</p></div>
+            <div class="card"><div class="step-num">2</div><h3>Analiza</h3><p>Consultamos los formatos que la plataforma realmente ofrece: resolución, duración y tamaño.</p></div>
+            <div class="card"><div class="step-num">3</div><h3>Descarga</h3><p>Elige calidad, con o sin audio, o MP3. El archivo se elimina del servidor automáticamente.</p></div>
+          </div>
+          <div class="grid-3" style="margin-top:18px">
+            <div class="card"><span data-icon="shield"></span><h3 style="margin-top:10px">Privado y seguro</h3><p>Nunca pedimos contraseñas ni usamos cookies de tus redes sociales.</p></div>
+            <div class="card"><span data-icon="zap"></span><h3 style="margin-top:10px">Rápido</h3><p>Procesamiento en segundo plano y entrega por streaming con descargas reanudables.</p></div>
+            <div class="card"><span data-icon="check"></span><h3 style="margin-top:10px">Honesto</h3><p>Solo mostramos opciones reales. Si un video es privado o no se permite, te lo decimos claramente.</p></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- PLATAFORMAS -->
+    <div data-view="platforms" class="page" hidden>
+      <div class="container">
+        <div class="page-head"><div><h1>Plataformas compatibles</h1><p>Solo contenido público, sin inicio de sesión. “Verificada” indica que la integración pasó una prueba real de análisis y descarga en este servidor.</p></div></div>
+        <div class="platform-grid" id="platform-grid"></div>
+        <div class="notice info" style="margin-top:22px"><span data-icon="info"></span><div>Descarga únicamente contenido propio, con licencia libre o con permiso del titular. Algunas plataformas (por ejemplo YouTube) solo permiten descargar en sus propias apps; respeta sus términos. Si una plataforma no permite la descarga, usa su función oficial (p. ej. “Guardar” de TikTok o la descarga sin conexión de YouTube Premium).</div></div>
+      </div>
+    </div>
+
+    <!-- DESCARGAS -->
+    <div data-view="downloads" class="page" hidden>
+      <div class="container">
+        <div class="page-head"><div><h1>Descargas</h1><p>Progreso en tiempo real. Los archivos están disponibles durante <span id="ttl-label">60</span> minutos.</p></div></div>
+        <div class="dl-list" id="dl-list"></div>
+      </div>
+    </div>
+
+    <!-- HISTORIAL -->
+    <div data-view="history" class="page" hidden>
+      <div class="container">
+        <div class="page-head">
+          <div><h1>Historial</h1><p>Videos procesados en este navegador.</p></div>
+          <button class="btn btn-danger btn-sm" id="clear-history"><span data-icon="trash"></span>Borrar todo</button>
+        </div>
+        <div id="history-wrap"></div>
+        <div style="text-align:center;margin-top:18px"><button class="btn btn-ghost" id="history-more" hidden>Cargar más</button></div>
+      </div>
+    </div>
+
+    <div class="container"><div class="ad-slot" data-ad="footer" hidden></div></div>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="legal-note">© <span id="year"></span> Video Downloader Pro. No estamos afiliados a ninguna de las plataformas mencionadas; sus marcas pertenecen a sus dueños. Descarga solo contenido que tengas derecho a guardar.</div>
+      <nav><a href="/terminos">Términos de servicio</a><a href="/privacidad">Política de privacidad</a><a href="#/plataformas">Plataformas</a></nav>
+    </div>
+  </footer>
+
+  <div class="dock" id="dock" hidden>
+    <header><span data-icon="download"></span><span id="dock-title">Descargas</span><a class="btn btn-ghost btn-sm" href="#/descargas">Ver todo</a><button class="icon-btn" id="dock-close" aria-label="Ocultar" style="width:34px;height:34px" data-icon="x"></button></header>
+    <div class="dock-body" id="dock-body"></div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <template id="settings-tpl">
+    <div class="modal-backdrop" data-close>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <header><h2 id="settings-title">Configuración</h2><button class="icon-btn" data-close aria-label="Cerrar" data-icon="x"></button></header>
+        <div class="modal-body">
+          <div class="plan-box"><div><small style="color:var(--faint)">Tu plan</small><br><b id="s-plan">—</b></div><div style="text-align:right;min-width:150px"><small style="color:var(--faint)">Descargas hoy</small><div id="s-usage">—</div><div class="meter"><div id="s-meter" style="width:0"></div></div></div></div>
+          <div class="setting"><div>Guardar automáticamente<small>Al terminar, enviar el archivo al dispositivo sin pulsar “Guardar”.</small></div><label class="switch"><input type="checkbox" id="s-autosave"><span></span></label></div>
+          <div class="setting"><div>Notificar al terminar<small>Aviso del navegador cuando una descarga esté lista.</small></div><label class="switch"><input type="checkbox" id="s-notify"><span></span></label></div>
+          <div class="setting"><div>Calidad preferida<small>Se resalta al mostrar las opciones.</small></div>
+            <select class="select" id="s-quality"><option value="best">La mejor disponible</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option><option value="mp3">MP3</option></select></div>
+          <div class="setting"><div>Abrir lista de descargas<small>Mostrar el panel flotante al iniciar una descarga.</small></div><label class="switch"><input type="checkbox" id="s-dock"><span></span></label></div>
+          <p style="color:var(--faint);font-size:.82rem;margin:8px 0 0">Las preferencias se guardan solo en este navegador. <a href="/privacidad">Privacidad</a> · <a href="/terminos">Términos</a></p>
+        </div>
+      </div>
+    </div>
+  </template>
+</body>
+</html>

@@ -26,6 +26,11 @@ CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe
 async def lifespan(app: FastAPI):
     s = get_settings()
     setup_logging()
+    if s.environment == "production":
+        if s.secret_key in ("", "change-me-in-production") or len(s.secret_key) < 32:
+            raise RuntimeError("VDP_SECRET_KEY debe definirse (mínimo 32 caracteres) en producción.")
+        if s.enable_test_adapter:
+            raise RuntimeError("VDP_ENABLE_TEST_ADAPTER no puede activarse en producción.")
     s.downloads_dir.mkdir(parents=True, exist_ok=True)
     init_engine()
     install_egress_guard()

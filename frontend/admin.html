@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Administración — Video Downloader Pro</title>
+  <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/admin.css">
+  <script type="module" src="/js/admin.js"></script>
+</head>
+<body>
+  <header class="header"><div class="container">
+    <a class="logo" href="/"><span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M6 20h12"/></svg></span><span>Panel de administración<small>VIDEO DOWNLOADER PRO</small></span></a>
+    <div class="header-actions"><button class="btn btn-ghost btn-sm" id="logout" hidden><span data-icon="logout"></span>Salir</button></div>
+  </div></header>
+
+  <main class="container">
+    <form class="card login" id="login" hidden>
+      <h2 style="margin-top:0">Acceso de administrador</h2>
+      <label class="field">Contraseña<input type="password" id="password" autocomplete="current-password" required></label>
+      <p id="login-err" class="dl-error" hidden></p>
+      <button class="btn btn-primary" style="width:100%;margin-top:14px">Entrar</button>
+    </form>
+
+    <div class="admin-layout" id="admin" hidden>
+      <nav class="side" id="side">
+        <button data-sec="stats" class="active"><span data-icon="chart"></span>Estadísticas</button>
+        <button data-sec="downloads"><span data-icon="download"></span>Descargas</button>
+        <button data-sec="users"><span data-icon="user"></span>Usuarios</button>
+        <button data-sec="errors"><span data-icon="alert"></span>Errores</button>
+        <button data-sec="adapters"><span data-icon="plug"></span>Plataformas</button>
+        <button data-sec="limits"><span data-icon="settings"></span>Límites y planes</button>
+        <button data-sec="ads"><span data-icon="megaphone"></span>Publicidad</button>
+        <button data-sec="blocks"><span data-icon="ban"></span>Bloqueos</button>
+      </nav>
+      <section id="content"></section>
+    </div>
+  </main>
+  <div class="toasts" id="toasts"></div>
+</body>
+</html>
