@@ -443,9 +443,33 @@ def paypal_return(request: Request, subscription_id: str | None = Query(default=
 
 @router.post("/billing/cancel")
 def billing_cancel(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    from ..services import paypal
-    paypal.cancel(db, user)
+    billing.cancel(db, user)
     return billing.status_for(db, user)
+
+
+@router.get("/billing/paddle/config")
+def paddle_config():
+    """Token PÚBLICO de cliente para Paddle.js (no es secreto: Paddle lo diseña para el navegador)."""
+    from ..services import paddle
+    return paddle.public_config()
+
+
+@router.post("/billing/paddle/confirm/{transaction_id}")
+def paddle_confirm(transaction_id: str, request: Request, user: User = Depends(current_user),
+                   db: Session = Depends(get_db)):
+    from ..services import paddle
+    enforce_rate(request, "paddle_confirm", 30)
+    paddle.confirm(db, user, transaction_id)
+    return billing.status_for(db, user)
+
+
+@router.post("/billing/paddle/webhook", include_in_schema=False)
+async def paddle_webhook(request: Request, db: Session = Depends(get_db)):
+    from ..services import paddle
+    payload = await request.body()
+    if len(payload) > 512 * 1024:
+        raise HTTPException(413)
+    return await asyncio.to_thread(paddle.handle_webhook, db, payload, request.headers.get("paddle-signature"))
 
 
 @router.post("/billing/paypal/webhook", include_in_schema=False)

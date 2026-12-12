@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     paypal_plan_id: str = ""             # P-XXXX, se crea con scripts/paypal_setup.py
     paypal_webhook_id: str = ""          # ID del webhook en el panel de desarrollador de PayPal
     paypal_mode: str = "sandbox"         # sandbox | live
+    # Paddle Billing (tarjeta directa; se puede registrar como persona individual, sin empresa)
+    paddle_api_key: str = ""             # clave de API del servidor (pdl_live_/pdl_sdbx_...)
+    paddle_client_token: str = ""        # token PÚBLICO para Paddle.js (live_/test_...)
+    paddle_price_id: str = ""            # pri_..., se crea con scripts/paddle_setup.py
+    paddle_webhook_secret: str = ""      # clave secreta del destino de notificaciones
+    paddle_environment: str = "sandbox"  # sandbox | production
 
     # Detrás de un proxy inverso (nginx) para obtener la IP real del cliente.
     trust_proxy_headers: bool = False

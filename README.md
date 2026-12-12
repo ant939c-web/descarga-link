@@ -11,8 +11,9 @@ reintentos, deduplicación y entrega por streaming (con reanudación por `Range`
 
 ## Monetización
 
-- **Premium: 5 USD/mes** con **PayPal** (suscripción mensual automática; funciona para vendedores en
-  República Dominicana y retiro a banco local). Stripe queda como alternativa opcional. Sin anuncios,
+- **Premium: 5 USD/mes** con **PayPal** y/o **Paddle (pago directo con tarjeta)**: suscripción mensual
+  automática; ambos aceptan vendedores de República Dominicana sin RNC y pueden estar activos a la vez
+  (se muestran los dos botones). Stripe queda como alternativa opcional. Sin anuncios,
   resolución hasta 8K, prioridad en la cola y límites más altos. El usuario cancela desde la página
   Premium o desde PayPal y conserva el mes ya pagado.
 - **Gratuito: 2 anuncios antes de cada descarga.** El servidor mide la duración de cada anuncio (15 s por
@@ -35,6 +36,24 @@ reintentos, deduplicación y entrega por streaming (con reanudación por `Range`
    `BILLING.SUBSCRIPTION.*` y `PAYMENT.SALE.COMPLETED`; copia su ID en `VDP_PAYPAL_WEBHOOK_ID`.
 5. Prueba una suscripción con una cuenta de comprador sandbox. Cuando funcione, repite los pasos 2–4 en
    modo **Live** (`VDP_PAYPAL_MODE=live`) para cobrar de verdad.
+
+**Configurar Paddle (tarjeta directa, sin RNC):**
+
+1. Regístrate en <https://vendors.paddle.com> eligiendo **Individual** (cédula o pasaporte + comprobante de
+   domicilio). Paddle revisa tu sitio antes de aprobar: publica antes los Términos, la Privacidad, el precio
+   y una política de reembolsos. Para probar mientras tanto usa <https://sandbox-vendors.paddle.com>.
+2. *Developer tools → Authentication*: crea una **API key** (`VDP_PADDLE_API_KEY`) y un **client-side token**
+   (`VDP_PADDLE_CLIENT_TOKEN`). Usa `VDP_PADDLE_ENVIRONMENT=sandbox` para pruebas.
+3. Ejecuta `python scripts/paddle_setup.py` y copia el precio que muestra en `VDP_PADDLE_PRICE_ID`.
+4. *Checkout → Checkout settings*: pon como *Default payment link* `https://TU-DOMINIO/pagar` y aprueba
+   tu dominio.
+5. *Developer tools → Notifications*: crea un destino `https://TU-DOMINIO/api/billing/paddle/webhook` con los
+   eventos `subscription.*` y `transaction.completed`; copia su clave secreta en `VDP_PADDLE_WEBHOOK_SECRET`.
+6. Prueba con la tarjeta de pruebas de Paddle (4242 4242 4242 4242, cualquier fecha futura, CVC 100). Cuando
+   funcione, repite los pasos 2–5 en la cuenta real con `VDP_PADDLE_ENVIRONMENT=production`.
+
+La página `/pagar` es la única que carga un script externo (Paddle.js), con una política CSP propia que solo
+permite los dominios de Paddle. El formulario de tarjeta lo sirve Paddle; este servidor nunca ve tarjetas.
 
 **Configurar Stripe (opcional, no disponible para cuentas de RD):** crea las claves en el panel de Stripe, define `VDP_STRIPE_SECRET_KEY`,
 `VDP_PUBLIC_BASE_URL`, crea un webhook a `https://TU-DOMINIO/api/billing/webhook` con los eventos listados
@@ -154,6 +173,11 @@ interactiva de la API está en <http://localhost:8000/api/docs>.
 | `VDP_PAYPAL_MODE` | `sandbox` | `sandbox` (pruebas) o `live` (cobros reales) |
 | `VDP_PAYPAL_PLAN_ID` | vacío | Plan mensual (se crea con `scripts/paypal_setup.py`) |
 | `VDP_PAYPAL_WEBHOOK_ID` | vacío | ID del webhook de PayPal (para verificar firmas) |
+| `VDP_PADDLE_API_KEY` | vacío | Clave de API de Paddle (servidor, secreta) |
+| `VDP_PADDLE_CLIENT_TOKEN` | vacío | Token de cliente de Paddle (público, para Paddle.js) |
+| `VDP_PADDLE_PRICE_ID` | vacío | Precio mensual (se crea con `scripts/paddle_setup.py`) |
+| `VDP_PADDLE_WEBHOOK_SECRET` | vacío | Clave secreta del destino de notificaciones (firma HMAC) |
+| `VDP_PADDLE_ENVIRONMENT` | `sandbox` | `sandbox` (pruebas) o `production` (cobros reales) |
 | `VDP_STRIPE_SECRET_KEY` | vacío | Clave secreta de Stripe; vacía = suscripción deshabilitada |
 | `VDP_STRIPE_WEBHOOK_SECRET` | vacío | Secreto del webhook de Stripe (`whsec_…`) |
 | `VDP_STRIPE_PRICE_ID` | vacío | Precio de Stripe opcional; si falta se usa `VDP_PREMIUM_PRICE_CENTS` |
@@ -207,6 +231,11 @@ pruebas en vivo, que requieren internet). Cubren:
 - **PayPal:** suscripción completa (crear → aprobar → volver → Premium), nadie puede reclamar la suscripción
   de otro, rechazo de planes distintos, cancelación conservando el mes pagado, webhooks con firma verificada
   y estado siempre consultado en la API de PayPal (un evento falso no cambia nada), pago fallido y renovación.
+- **Paddle:** pago con tarjeta completo (transacción → pago → confirmación → Premium), pago pendiente,
+  nadie puede reclamar el pago de otro, rechazo de precios distintos e identificadores manipulados,
+  cancelación conservando el mes pagado, portal del cliente, webhooks con firma HMAC (firma ausente,
+  incorrecta, con otro secreto o caducada), estado siempre consultado en la API, activación solo por webhook,
+  acciones reservadas a quien pagó, CSP de `/pagar` y PayPal + Paddle activos a la vez.
 
 Pruebas en vivo contra las plataformas reales (con enlaces que tengas derecho a descargar):
 

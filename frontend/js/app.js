@@ -510,7 +510,22 @@ async function renderPremium() {
   const view = $("#premium-view");
   const q = hashQuery();
   let banner = "";
-  if (q.get("checkout") === "success" && !q.get("session_id")) {
+  if (q.get("checkout") === "success" && q.get("txn")) {
+    // Paddle: la suscripción puede tardar unos segundos en crearse tras el pago
+    view.innerHTML = `<div class="empty">Confirmando tu pago…</div>`;
+    banner = `<div class="notice banner">${icon("info")}<div>Estamos confirmando tu pago; Premium se activará en unos minutos. Recarga esta página más tarde.</div></div>`;
+    for (let i = 0; i < 8; i++) {
+      try {
+        await api(`/api/billing/paddle/confirm/${encodeURIComponent(q.get("txn"))}`, { method: "POST" });
+        banner = `<div class="notice info banner">${icon("check")}<div><b>¡Pago completado!</b> Premium está activo en este navegador. Guarda tu código de acceso para usarlo en otros dispositivos.</div></div>`;
+        break;
+      } catch (err) {
+        if (err.code !== "payment_pending") { banner = `<div class="notice banner">${icon("alert")}<div>${esc(err.message)}</div></div>`; break; }
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+    }
+    history.replaceState(null, "", "#/premium");
+  } else if (q.get("checkout") === "success" && !q.get("session_id")) {
     banner = `<div class="notice info banner">${icon("check")}<div><b>¡Pago completado!</b> Premium está activo en este navegador. Guarda tu código de acceso para usarlo en otros dispositivos.</div></div>`;
     history.replaceState(null, "", "#/premium");
   } else if (q.get("checkout") === "error") {
@@ -539,9 +554,13 @@ async function renderPremium() {
   if (st.premium) {
     premiumAction = `<button class="btn btn-lg" disabled>${icon("check")}Tu plan actual</button>`;
   } else if (b.enabled) {
-    premiumAction = (b.providers || []).map((p, i) => p === "paypal"
+    const providers = b.providers || [];
+    premiumAction = providers.map((p, i) => p === "paypal"
       ? `<button class="btn btn-lg btn-paypal" data-subscribe="paypal"><b>Pay</b><b class="pp2">Pal</b>&nbsp;· Suscribirme por ${price}/mes</button>
-         <p class="pay-note">Paga con tu cuenta PayPal o, en la mayoría de países, con tarjeta de débito/crédito sin crear cuenta.</p>`
+         <p class="pay-note">Paga con tu cuenta PayPal${providers.includes("paddle") ? "" : " o, en la mayoría de países, con tarjeta de débito/crédito sin crear cuenta"}.</p>`
+      : p === "paddle"
+      ? `<button class="btn btn-primary btn-lg" data-subscribe="paddle" style="margin-top:8px">${icon("card")}Pagar con tarjeta · ${price}/mes</button>
+         <p class="pay-note">Visa, Mastercard, Amex y otras. Pago seguro procesado por Paddle.</p>`
       : `<button class="btn ${i === 0 ? "btn-primary" : ""} btn-lg" data-subscribe="stripe" style="margin-top:8px">${icon("card")}Pagar con tarjeta (Stripe)</button>`).join("");
   } else {
     premiumAction = `<button class="btn btn-lg" disabled>Pagos no disponibles en este momento</button>`;
@@ -579,14 +598,14 @@ async function renderPremium() {
         ${sub.current_period_end ? ` · ${sub.cancel_at_period_end ? "termina" : "se renueva"} el ${fmt.date(sub.current_period_end)}` : ""}</p>
       <p style="margin:14px 0 4px;color:var(--muted)">Código de acceso (úsalo para activar Premium en otro navegador o si borras las cookies):</p>
       <div class="code-box"><code id="access-code">${esc(sub.access_code)}</code><button class="btn btn-sm" id="copy-code">${icon("copy")}Copiar</button></div>
-      ${sub.can_manage ? `<button class="btn btn-ghost" id="manage">${icon("settings")}Administrar o cancelar suscripción</button>` : ""}
+      ${sub.can_manage ? `<button class="btn btn-ghost" id="manage">${icon("settings")}${sub.provider === "paddle" ? "Cambiar tarjeta o ver facturas" : "Administrar o cancelar suscripción"}</button>` : ""}
       ${sub.can_cancel ? `<button class="btn btn-ghost" id="cancel-sub">${icon("x")}Cancelar suscripción</button>
-        <p class="pay-note" style="text-align:left">También puedes cancelarla en PayPal → Configuración → Pagos → Pagos automáticos.</p>` : ""}
-      ${sub.provider === "paypal" && sub.cancel_at_period_end ? `<p class="pay-note" style="text-align:left">Cancelada: no se te volverá a cobrar y conservas Premium hasta la fecha indicada.</p>` : ""}
+        ${sub.provider === "paypal" ? `<p class="pay-note" style="text-align:left">También puedes cancelarla en PayPal → Configuración → Pagos → Pagos automáticos.</p>` : ""}` : ""}
+      ${sub.provider !== "stripe" && sub.cancel_at_period_end ? `<p class="pay-note" style="text-align:left">Cancelada: no se te volverá a cobrar y conservas Premium hasta la fecha indicada.</p>` : ""}
     </div>` : ""}
     ${!st.premium ? `<div class="restore card"><h3 style="margin-top:0;display:flex;gap:8px;align-items:center">${icon("key")}¿Ya pagaste en otro dispositivo?</h3>
       <form id="restore-form"><input id="restore-code" placeholder="VDP-XXXX-XXXX-XXXX" autocomplete="off" maxlength="32"><button class="btn">Activar con código</button></form></div>` : ""}
-    <p style="text-align:center;color:var(--faint);font-size:.82rem;margin-top:22px">Pagos procesados por ${(b.providers || []).includes("paypal") ? "PayPal" : "Stripe"}; no almacenamos datos de tarjeta. Al suscribirte aceptas los <a href="/terminos">Términos</a>.</p>`;
+    <p style="text-align:center;color:var(--faint);font-size:.82rem;margin-top:22px">Pagos procesados por ${(b.providers || []).map((p) => ({ paypal: "PayPal", paddle: "Paddle", stripe: "Stripe" })[p]).join(" y ") || "terceros"}; no almacenamos datos de tarjeta. Al suscribirte aceptas los <a href="/terminos">Términos</a>.</p>`;
 
   $$("[data-subscribe]", view).forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true;

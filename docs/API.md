@@ -96,13 +96,16 @@ Historial del usuario (`has_more` para paginar). Borrar oculta la entrada (y can
 3. `POST /api/downloads` con `"gate_id"`. Sin él, un usuario gratuito recibe `402 ads_required`. La puerta es de un solo
    uso y vale solo para ese `token` + `option_id`.
 
-### Premium (PayPal o Stripe)
+### Premium (PayPal, Paddle o Stripe)
 | Método y ruta | Descripción |
 |---|---|
 | `GET /api/billing/status` | `premium`, suscripción (estado, renovación, `access_code`, `provider`, `can_cancel`) y `billing.providers` |
-| `POST /api/billing/checkout` | `{"provider": "paypal"\|"stripe"}` (opcional; por defecto PayPal) → `{"url"}` para redirigir |
+| `POST /api/billing/checkout` | `{"provider": "paypal"\|"paddle"\|"stripe"}` (opcional; por defecto PayPal) → `{"url"}` para redirigir |
 | `GET /api/billing/paypal/return` | PayPal vuelve aquí con `subscription_id`; se verifica en la API y redirige a `/#/premium` |
-| `POST /api/billing/cancel` | Cancela la suscripción de PayPal (solo quien pagó); conserva Premium hasta fin de periodo |
+| `POST /api/billing/cancel` | Cancela la suscripción de PayPal o Paddle (solo quien pagó); conserva Premium hasta fin de periodo |
+| `GET /api/billing/paddle/config` | Token **público** de cliente y entorno para Paddle.js |
+| `POST /api/billing/paddle/confirm/{txn_id}` | Tras pagar en `/pagar`: verifica la transacción en la API de Paddle y activa Premium (`409 payment_pending` si aún no está lista) |
+| `POST /api/billing/paddle/webhook` | Webhook de Paddle (firma HMAC `Paddle-Signature`, máx. 5 min de antigüedad) |
 | `POST /api/billing/paypal/webhook` | Webhook de PayPal (firma verificada con la API de PayPal) |
 | `POST /api/billing/confirm/{session_id}` | Al volver de Stripe confirma y activa (respaldo del webhook) |
 | `POST /api/billing/portal` | Portal de cliente de Stripe para cambiar tarjeta o cancelar → `{"url"}` |

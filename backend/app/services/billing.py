@@ -1,4 +1,4 @@
-"""Suscripción Premium con Stripe (Checkout + webhooks + portal del cliente).
+"""Suscripción Premium: punto común para PayPal, Paddle (tarjeta) y Stripe.
 
 - El pago se hace en la página segura de Stripe: este servidor nunca ve datos de tarjeta.
 - Como los usuarios son anónimos (cookie), al pagar se genera un CÓDIGO DE ACCESO que permite
@@ -27,8 +27,8 @@ def stripe_enabled() -> bool:
 
 
 def enabled() -> bool:
-    from . import paypal
-    return stripe_enabled() or paypal.enabled()
+    from . import paddle, paypal
+    return stripe_enabled() or paypal.enabled() or paddle.enabled()
 
 
 def _client():
@@ -45,9 +45,10 @@ def new_access_code() -> str:
 
 
 def public_config() -> dict:
-    from . import paypal
+    from . import paddle, paypal
     s = get_settings()
-    providers = (["paypal"] if paypal.enabled() else []) + (["stripe"] if stripe_enabled() else [])
+    providers = ((["paypal"] if paypal.enabled() else []) + (["paddle"] if paddle.enabled() else [])
+                 + (["stripe"] if stripe_enabled() else []))
     return {"enabled": bool(providers), "providers": providers, "price_cents": s.premium_price_cents,
             "currency": s.premium_currency, "interval": "month"}
 
@@ -76,19 +77,26 @@ def status_for(db: Session, user: User) -> dict:
             "access_code": sub.access_code,
             "provider": sub.provider or "stripe",
             "is_owner": sub.owner_user_id == user.id,
-            "can_manage": (sub.provider or "stripe") == "stripe" and bool(sub.stripe_customer_id),
-            "can_cancel": sub.provider == "paypal" and sub.owner_user_id == user.id and sub.status == "active",
+            "can_manage": ((sub.provider or "stripe") == "stripe" and bool(sub.stripe_customer_id))
+                          or (sub.provider == "paddle" and bool(sub.provider_customer_id)
+                              and sub.owner_user_id == user.id),
+            "can_cancel": sub.provider in ("paypal", "paddle") and sub.owner_user_id == user.id
+                          and sub.status == "active" and not sub.cancel_at_period_end,
         }
     return out
 
 
 # ------------------------------------------------------------------ checkout
 def create_checkout(db: Session, user: User, provider: str | None = None) -> str:
-    from . import paypal
+    from . import paddle, paypal
     s = get_settings()
     if is_premium(db, user):
         raise FriendlyError("already_premium", "Ya tienes Premium activo.", 409)
-    provider = provider or ("paypal" if paypal.enabled() else "stripe")
+    provider = provider or ("paypal" if paypal.enabled() else "paddle" if paddle.enabled() else "stripe")
+    if provider == "paddle":
+        if not paddle.enabled():
+            raise FriendlyError("billing_disabled", "El pago con tarjeta no está configurado en este servidor.", 503)
+        return paddle.create_checkout(user)
     if provider == "paypal":
         if not paypal.enabled():
             raise FriendlyError("billing_disabled", "PayPal no está configurado en este servidor.", 503)
@@ -188,6 +196,11 @@ def confirm_checkout(db: Session, user: User, session_id: str) -> dict:
 
 def portal_url(db: Session, user: User) -> str:
     sub = db.get(Subscription, user.subscription_id) if user.subscription_id else None
+    if sub and sub.provider == "paddle":
+        from . import paddle
+        if sub.owner_user_id != user.id:
+            raise FriendlyError("no_subscription", "Solo quien pagó puede administrar la suscripción.", 403)
+        return paddle.portal_url(sub)
     if not sub or not sub.stripe_customer_id:
         raise FriendlyError("no_subscription", "No hay una suscripción para administrar.", 404)
     st = _client()
@@ -198,6 +211,15 @@ def portal_url(db: Session, user: User) -> str:
         log_error("billing", "No se pudo abrir el portal", detail=str(e), user_id=user.id)
         raise FriendlyError("billing_error", "No se pudo abrir la administración de la suscripción.", 502)
     return portal.url
+
+
+def cancel(db: Session, user: User) -> None:
+    from . import paddle, paypal
+    sub = db.get(Subscription, user.subscription_id) if user.subscription_id else None
+    if sub and sub.provider == "paddle":
+        paddle.cancel(db, user)
+    else:
+        paypal.cancel(db, user)
 
 
 def restore(db: Session, user: User, code: str) -> dict:

@@ -51,4 +51,4 @@ class BlockIn(BaseModel):
 
 
 class CheckoutIn(BaseModel):
-    provider: str | None = Field(default=None, pattern=r"^(paypal|stripe)$")
+    provider: str | None = Field(default=None, pattern=r"^(paypal|paddle|stripe)$")

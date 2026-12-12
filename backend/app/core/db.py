@@ -39,12 +39,13 @@ class User(Base):
 
 
 class Subscription(Base):
-    """Suscripción Premium pagada con Stripe."""
+    """Suscripción Premium (Stripe, PayPal o Paddle)."""
     __tablename__ = "subscriptions"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     owner_user_id: Mapped[str] = mapped_column(String(32), index=True)
-    provider: Mapped[str | None] = mapped_column(String(20), default="stripe")  # stripe | paypal
-    provider_subscription_id: Mapped[str | None] = mapped_column(String(64), index=True)  # p. ej. I-XXXX de PayPal
+    provider: Mapped[str | None] = mapped_column(String(20), default="stripe")  # stripe | paypal | paddle
+    provider_subscription_id: Mapped[str | None] = mapped_column(String(64), index=True)  # I-XXXX / sub_...
+    provider_customer_id: Mapped[str | None] = mapped_column(String(64))  # ctm_... de Paddle
     stripe_customer_id: Mapped[str | None] = mapped_column(String(64), index=True)
     stripe_subscription_id: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
     status: Mapped[str] = mapped_column(String(30), default="incomplete")

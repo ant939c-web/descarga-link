@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pagar Premium — Video Downloader Pro</title><link rel="icon" href="/img/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/css/app.css"></head>
+<body><header class="header"><div class="container"><a class="logo" href="/"><span class="logo-mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M6 20h12"/></svg></span><span>Video Downloader <span style="color:var(--violet-2)">Pro</span></span></a>
+<div class="header-actions"><a class="btn btn-ghost btn-sm" href="/#/premium">Volver</a></div></div></header>
+<main class="container"><div class="restore card pay-box" style="margin-top:40px;text-align:center">
+<h2 style="margin-top:0">Premium · pago con tarjeta</h2>
+<p id="pay-msg" style="color:var(--muted)">Abriendo el formulario de pago seguro…</p>
+<p class="pay-note">El formulario lo procesa <b>Paddle.com</b>, nuestro revendedor y comerciante registrado (Merchant of Record). No almacenamos datos de tarjeta.</p>
+<p><button class="btn btn-primary btn-lg" id="pay-open" hidden>Abrir formulario de pago</button></p>
+</div></main>
+<script src="https://cdn.paddle.com/paddle/v2/paddle.js"></script>
+<script type="module" src="/js/pay.js"></script>
+</body></html>

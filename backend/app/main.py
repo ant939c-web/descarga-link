@@ -20,6 +20,14 @@ from .services.jobs import manager
 CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
        "frame-src 'self' https:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
        "frame-ancestors 'none'")
+# Solo la página /pagar carga Paddle.js (formulario de tarjeta servido por Paddle en su propio iframe).
+PAY_CSP = ("default-src 'self'; script-src 'self' https://cdn.paddle.com; "
+           "style-src 'self' 'unsafe-inline' https://cdn.paddle.com; "
+           "img-src 'self' data: https://cdn.paddle.com https://paddle.s3.amazonaws.com; "
+           "frame-src https://buy.paddle.com https://sandbox-buy.paddle.com; "
+           "connect-src 'self' https://cdn.paddle.com https://checkout-service.paddle.com "
+           "https://sandbox-checkout-service.paddle.com; object-src 'none'; base-uri 'none'; form-action 'self'; "
+           "frame-ancestors 'none'")
 
 
 @asynccontextmanager
@@ -91,6 +99,13 @@ def create_app() -> FastAPI:
                 return FileResponse(fe / f, headers={"Cache-Control": "no-cache"})
             return page
         app.add_api_route(route, make(), include_in_schema=False)
+
+    async def pay_page():
+        return FileResponse(fe / "pay.html", headers={
+            "Cache-Control": "no-store", "Content-Security-Policy": PAY_CSP,
+            # Paddle comprueba el dominio aprobado de la página que abre el checkout
+            "Referrer-Policy": "strict-origin-when-cross-origin"})
+    app.add_api_route("/pagar", pay_page, include_in_schema=False)
     app.mount("/", StaticFiles(directory=fe), name="static")
     return app
 

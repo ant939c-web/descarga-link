@@ -354,7 +354,7 @@ select.select { height: 40px; border-radius: 10px; background: var(--bg-2); colo
 .price { font-size: 3rem; font-weight: 850; letter-spacing: -.04em; margin: 12px 0 2px; }
 .price small { font-size: 1rem; color: var(--muted); font-weight: 600; letter-spacing: 0; }
 .plan-card .muted { color: var(--faint); font-size: .86rem; margin-bottom: 18px; }
-.feat { list-style: none; padding: 0; margin: 0 0 24px; display: grid; gap: 10px; flex: 1; }
+.feat { list-style: none; padding: 0; margin: 0 0 24px; display: grid; gap: 10px; flex: 1; align-content: start; }
 .feat li { display: flex; gap: 10px; align-items: flex-start; color: #d6dbf7; font-size: .95rem; }
 .feat li .icon { color: var(--ok); margin-top: 3px; }
 .feat li.no .icon { color: var(--faint); }
@@ -390,3 +390,7 @@ select.select { height: 40px; border-radius: 10px; background: var(--bg-2); colo
 .btn-paypal b { color: #003087; font-style: italic; font-weight: 800; }
 .btn-paypal b.pp2 { color: #0070e0; margin-left: -8px; }
 .pay-note { margin: 8px 0 0; color: var(--faint); font-size: .8rem; text-align: center; }
+/* Botones de pago: el texto puede pasar a dos líneas en pantallas estrechas (iPhone SE) */
+.plan-card .btn-lg { width: 100%; white-space: normal; height: auto; min-height: 58px;
+  padding: 10px 18px; line-height: 1.25; text-align: center; }
+@media (max-width: 420px) { .plan-card { padding-left: 20px; padding-right: 20px; } .plan-card .btn-lg { font-size: .98rem; } }
