@@ -1,0 +1,46 @@
+# Blueprint de Render: https://render.com/docs/blueprint-spec
+# En Render: New → Blueprint → elige este repositorio. Te pedirá los valores marcados con sync: false.
+services:
+  - type: web
+    name: video-downloader-pro
+    runtime: docker
+    # "starter" o superior: el plan gratuito no admite disco persistente (se perderían las suscripciones
+    # y la base de datos en cada despliegue) y se duerme tras 15 minutos sin visitas.
+    plan: starter
+    region: virginia            # la más cercana a República Dominicana
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: data
+      mountPath: /app/data      # base de datos SQLite, archivos temporales y registros
+      sizeGB: 10
+    envVars:
+      - key: VDP_ENVIRONMENT
+        value: production
+      - key: VDP_SECRET_KEY
+        generateValue: true     # Render genera una clave aleatoria segura
+      - key: VDP_ADMIN_PASSWORD
+        sync: false             # contraseña del panel /admin
+      - key: VDP_PUBLIC_BASE_URL
+        sync: false             # p. ej. https://video-downloader-pro.onrender.com o tu dominio
+      - key: VDP_COOKIE_SECURE
+        value: "true"
+      - key: VDP_TRUST_PROXY_HEADERS
+        value: "true"
+      - key: VDP_CLIENT_IP_HEADER
+        value: true-client-ip   # IP real del visitante (Cloudflare delante de Render)
+      - key: VDP_STORAGE_QUOTA_MB
+        value: "7000"           # deja margen dentro del disco de 10 GB
+      - key: VDP_MAX_CONCURRENT_JOBS
+        value: "2"
+      # ---- PayPal
+      - key: VDP_PAYPAL_MODE
+        value: sandbox          # cambia a live cuando todo funcione
+      - key: VDP_PAYPAL_CLIENT_ID
+        sync: false
+      - key: VDP_PAYPAL_CLIENT_SECRET
+        sync: false
+      - key: VDP_PAYPAL_PLAN_ID
+        sync: false
+      - key: VDP_PAYPAL_WEBHOOK_ID
+        sync: false

@@ -37,9 +37,13 @@ def unsign(token: str | None) -> str | None:
 # ---------------------------------------------------------------- IP cliente
 def client_ip(request: Request) -> str:
     ip = request.client.host if request.client else "0.0.0.0"
-    if get_settings().trust_proxy_headers:
+    s = get_settings()
+    if s.trust_proxy_headers:
         xff = request.headers.get("x-forwarded-for")
-        if xff:
+        trusted = request.headers.get(s.client_ip_header) if s.client_ip_header else None
+        if trusted:
+            ip = trusted.strip()
+        elif xff:
             ip = xff.split(",")[0].strip()
         elif request.headers.get("x-real-ip"):
             ip = request.headers["x-real-ip"].strip()

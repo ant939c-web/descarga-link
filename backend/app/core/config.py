@@ -55,6 +55,9 @@ class Settings(BaseSettings):
 
     # Detrás de un proxy inverso (nginx) para obtener la IP real del cliente.
     trust_proxy_headers: bool = False
+    # Cabecera de IP real puesta por el proxy de confianza (en Render: "true-client-ip", de Cloudflare).
+    # Se prefiere a X-Forwarded-For, que en algunos proxies el cliente puede falsificar.
+    client_ip_header: str = ""
     # SOLO para pruebas automatizadas: permite el adaptador de pruebas y hosts locales.
     enable_test_adapter: bool = False
     cookie_secure: bool = False

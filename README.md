@@ -69,7 +69,7 @@ como AdSense, tienen reglas sobre anuncios en ventanas o con temporizador: conf�
 - [Arquitectura](#arquitectura)
 - [Instalación local](#instalación-local)
 - [Variables de entorno](#variables-de-entorno)
-- [Producción](#producción) → detalles en [docs/DEPLOY.md](docs/DEPLOY.md)
+- [Producción](#producción) → detalles en [docs/DEPLOY.md](docs/DEPLOY.md) (incluye Render con `render.yaml`)
 - [API](docs/API.md)
 - [Pruebas](#pruebas)
 - [Estado de las plataformas](#estado-de-las-plataformas)
@@ -169,6 +169,7 @@ interactiva de la API está en <http://localhost:8000/api/docs>.
 | `VDP_FILE_TTL_MINUTES` | `60` | Minutos que se conserva cada archivo |
 | `VDP_STORAGE_QUOTA_MB` | `20480` | Si se supera, no se aceptan trabajos nuevos |
 | `VDP_ANALYZE_CACHE_MINUTES` | `20` | Caché de análisis por enlace |
+| `VDP_CLIENT_IP_HEADER` | vacío | Cabecera con la IP real del visitante (`true-client-ip` en Render) |
 | `VDP_PAYPAL_CLIENT_ID` / `VDP_PAYPAL_CLIENT_SECRET` | vacío | Credenciales de la app de PayPal |
 | `VDP_PAYPAL_MODE` | `sandbox` | `sandbox` (pruebas) o `live` (cobros reales) |
 | `VDP_PAYPAL_PLAN_ID` | vacío | Plan mensual (se crea con `scripts/paypal_setup.py`) |

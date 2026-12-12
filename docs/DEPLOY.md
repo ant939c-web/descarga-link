@@ -27,6 +27,33 @@ Salida a internet hacia las plataformas que actives. Ninguna entrada salvo 80/44
 8. Completa los datos del responsable en `frontend/privacy.html` y `frontend/terms.html`
    (son plantillas; revísalas con asesoría legal).
 
+## Despliegue en Render
+
+El repositorio incluye `render.yaml` (Blueprint). Pasos:
+
+1. En <https://dashboard.render.com> → **New → Blueprint** → conecta GitHub y elige este repositorio y la rama.
+2. Render lee `render.yaml` y crea un *Web Service* Docker en el plan **Starter** con un **disco
+   persistente de 10 GB** en `/app/data` (base de datos, archivos temporales y registros).
+   - El plan gratuito **no sirve**: no admite disco (la base de datos y las suscripciones se borrarían en
+     cada despliegue o reinicio) y se duerme tras 15 minutos sin visitas.
+3. Te pedirá los valores secretos: `VDP_ADMIN_PASSWORD`, `VDP_PUBLIC_BASE_URL` (primero
+   `https://NOMBRE.onrender.com`; cámbialo si luego agregas tu dominio) y las claves de PayPal (puedes dejarlas
+   vacías al principio: el botón de pago no aparece hasta que estén completas).
+   `VDP_SECRET_KEY` la genera Render automáticamente.
+4. Al terminar el despliegue abre `https://NOMBRE.onrender.com/api/health` → debe responder `"status":"ok"`.
+5. Dominio propio (opcional): *Settings → Custom Domains*; Render emite el certificado HTTPS gratis.
+
+Notas específicas de Render:
+- Render define `PORT`; `scripts/entrypoint.py` la usa, ajusta los permisos del disco (que Render monta como
+  root) y luego ejecuta la app con el usuario sin privilegios `vdp`.
+- `VDP_CLIENT_IP_HEADER=true-client-ip`: el proxy de Render no limpia `X-Forwarded-For`, que el visitante
+  podría falsificar para saltarse los límites; se usa la cabecera de Cloudflare.
+- Con disco persistente, Render no hace despliegues sin interrupción: cada despliegue deja la web caída unos
+  segundos. Es normal.
+- Para cambiar variables: *Environment* en el panel del servicio; Render redepliega solo.
+- Para ejecutar `scripts/paypal_setup.py` usa *Shell* en el panel del servicio:
+  `cd /app && python scripts/paypal_setup.py`.
+
 ## Mantenimiento
 
 - **Actualizar yt-dlp** con frecuencia (las plataformas cambian a menudo):
