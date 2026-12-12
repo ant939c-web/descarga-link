@@ -9,6 +9,14 @@ reintentos, deduplicación y entrega por streaming (con reanudación por `Range`
 > Algunas plataformas (YouTube en particular) prohíben en sus términos descargar fuera de sus apps salvo
 > permiso del titular: el operador del servicio decide qué adaptadores activar desde `/admin`.
 
+## App de escritorio (Windows)
+
+Además de la web, el proyecto genera una **app para Windows** que descarga con la conexión del propio
+usuario (funciona mejor con plataformas que limitan las descargas desde servidores). Es la misma plataforma
+empaquetada: guarda en *Descargas › Video Downloader Pro*, 2 anuncios en la versión gratuita y Premium con el
+mismo código de acceso que se obtiene al pagar en la web. Se compila sola en GitHub Actions y la web la ofrece
+en `/descargar-app`. Detalles en [docs/DESKTOP.md](docs/DESKTOP.md).
+
 ## Monetización
 
 - **Premium: 5 USD/mes** con **PayPal** y/o **Paddle (pago directo con tarjeta)**: suscripción mensual
@@ -179,6 +187,8 @@ interactiva de la API está en <http://localhost:8000/api/docs>.
 | `VDP_PADDLE_PRICE_ID` | vacío | Precio mensual (se crea con `scripts/paddle_setup.py`) |
 | `VDP_PADDLE_WEBHOOK_SECRET` | vacío | Clave secreta del destino de notificaciones (firma HMAC) |
 | `VDP_PADDLE_ENVIRONMENT` | `sandbox` | `sandbox` (pruebas) o `production` (cobros reales) |
+| `VDP_DESKTOP_LATEST_VERSION` | vacío | Última versión publicada de la app de Windows (aviso de actualización) |
+| `VDP_DESKTOP_DOWNLOAD_URL` | vacío | Enlace `https://` al instalador (`/descargar-app`) |
 | `VDP_STRIPE_SECRET_KEY` | vacío | Clave secreta de Stripe; vacía = suscripción deshabilitada |
 | `VDP_STRIPE_WEBHOOK_SECRET` | vacío | Secreto del webhook de Stripe (`whsec_…`) |
 | `VDP_STRIPE_PRICE_ID` | vacío | Precio de Stripe opcional; si falta se usa `VDP_PREMIUM_PRICE_CENTS` |

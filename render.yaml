@@ -44,3 +44,8 @@ services:
         sync: false
       - key: VDP_PAYPAL_WEBHOOK_ID
         sync: false
+      # ---- App de Windows (página /descargar-app y aviso de actualización)
+      - key: VDP_DESKTOP_LATEST_VERSION
+        sync: false
+      - key: VDP_DESKTOP_DOWNLOAD_URL
+        sync: false

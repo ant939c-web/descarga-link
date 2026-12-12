@@ -149,7 +149,8 @@ def create_app() -> FastAPI:
         app.include_router(admin.router)
 
     fe = s.frontend_dir
-    pages = {"/": "index.html", "/admin": "admin.html", "/privacidad": "privacy.html", "/terminos": "terms.html"}
+    pages = {"/": "index.html", "/admin": "admin.html", "/privacidad": "privacy.html", "/terminos": "terms.html",
+             "/descargar-app": "app-download.html"}
     for route, file in pages.items():
         def make(f=file):
             async def page():

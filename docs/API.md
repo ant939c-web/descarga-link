@@ -134,3 +134,16 @@ modifican estado deben enviar la cabecera `X-Requested-With: vdp` (protección C
 | `GET /subscriptions` | Suscripciones: correo, estado, renovación, navegadores, IDs de Stripe |
 | `PUT /settings/monetization` | `{"ad_gate_enabled", "ads_per_download", "ad_seconds"}` |
 | `GET /blocks` · `POST /blocks` · `DELETE /blocks/{ip}` | Bloqueos por abuso · `{"ip", "reason", "minutes"}` (sin minutos = permanente) |
+
+### App de escritorio
+
+| Endpoint | Descripción |
+|---|---|
+| `POST /api/license/activate` | `{"device_id", "code"}` → valida el código de acceso para una instalación de la app (máx. 3 dispositivos) |
+| `POST /api/license/status` | `{"device_id"}` → `{"active", "current_period_end", "provider"}` |
+| `POST /api/license/deactivate` | `{"device_id"}` → libera el puesto |
+| `GET /api/desktop/latest` | Última versión publicada y enlace al instalador |
+
+Solo dentro de la app (127.0.0.1, con token de sesión): `GET /api/desktop/info`, `POST /api/desktop/save/{id}`,
+`POST /api/desktop/reveal/{id}`, `POST /api/desktop/open-folder`, `POST /api/desktop/open/{premium|site|terms|privacy|update}`,
+`POST /api/desktop/license/{activate|refresh|deactivate}`.

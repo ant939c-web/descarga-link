@@ -180,3 +180,13 @@ def test_web_license_device_limit(client):
     # identificadores inválidos
     assert client.post("/api/license/status", json={"device_id": "corto"}).status_code == 422
     assert client.get("/api/desktop/latest").status_code == 200
+
+
+def test_download_page_uses_configured_installer(client, monkeypatch):
+    from app.core.config import get_settings
+    s = get_settings()
+    assert client.get("/descargar-app").status_code == 200
+    assert client.get("/api/desktop/latest").json() == {"version": None, "url": None}
+    monkeypatch.setattr(s, "desktop_latest_version", "1.2.0")
+    monkeypatch.setattr(s, "desktop_download_url", "https://github.com/x/y/releases/download/v1.2.0/setup.exe")
+    assert client.get("/api/desktop/latest").json()["version"] == "1.2.0"
