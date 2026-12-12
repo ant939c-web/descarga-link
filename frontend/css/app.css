@@ -384,3 +384,9 @@ select.select { height: 40px; border-radius: 10px; background: var(--bg-2); colo
   .adgate-frame { aspect-ratio: 4 / 3.4; }
   .plan-card.featured { order: -1; }
 }
+
+.btn-paypal { width: 100%; background: #ffc439; border: 0; color: #111827; }
+.btn-paypal:hover { background: #f2ba36; }
+.btn-paypal b { color: #003087; font-style: italic; font-weight: 800; }
+.btn-paypal b.pp2 { color: #0070e0; margin-left: -8px; }
+.pay-note { margin: 8px 0 0; color: var(--faint); font-size: .8rem; text-align: center; }

@@ -20,6 +20,7 @@ from ..services.access import resolve_link
 from ..services.downloader import DownloadRequest, LiveProgress, run_download
 from ..services.errors import FriendlyError, log_error
 from ..services.jobs import cleanup_expired, manager, storage_usage_bytes
+from ..services.billing import enabled as billing_enabled
 from ..services.settings_service import runtime_settings
 from .schemas import AdapterPatch, AdminLoginIn, BlockIn, UserPatch, VerifyIn
 
@@ -99,7 +100,7 @@ def _monetization_stats(db: Session, since) -> dict:
             "mrr_cents": len(active) * s.premium_price_cents, "currency": s.premium_currency,
             "ad_gates_completed": gates_done, "ad_gates_started": gates_total,
             "ad_views": gates_done * runtime_settings.get("monetization")["ads_per_download"],
-            "billing_enabled": bool(s.stripe_secret_key)}
+            "billing_enabled": billing_enabled()}
 
 
 @router.get("/subscriptions", dependencies=guard)
@@ -107,7 +108,9 @@ def subscriptions(page: int = Query(1, ge=1), size: int = Query(50, le=200), db:
     devices = select(func.count(User.id)).where(User.subscription_id == Subscription.id).scalar_subquery()
     rows = db.execute(select(Subscription, devices).order_by(Subscription.created_at.desc())
                       .offset((page - 1) * size).limit(size + 1)).all()
-    return {"items": [{"id": x.id, "email": x.email, "status": x.status, "active": x.is_active(),
+    return {"items": [{"id": x.id, "provider": x.provider or "stripe",
+                       "provider_subscription_id": x.provider_subscription_id or x.stripe_subscription_id,
+                       "email": x.email, "status": x.status, "active": x.is_active(),
                        "current_period_end": _iso(x.current_period_end), "cancel_at_period_end": x.cancel_at_period_end,
                        "stripe_customer_id": x.stripe_customer_id, "stripe_subscription_id": x.stripe_subscription_id,
                        "owner_user_id": x.owner_user_id, "devices": n, "created_at": _iso(x.created_at)}

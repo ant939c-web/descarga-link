@@ -11,8 +11,10 @@ reintentos, deduplicación y entrega por streaming (con reanudación por `Range`
 
 ## Monetización
 
-- **Premium: 5 USD/mes** con Stripe Checkout (suscripción mensual). Sin anuncios, resolución hasta 8K,
-  prioridad en la cola y límites más altos. Cancelación desde el portal de cliente de Stripe.
+- **Premium: 5 USD/mes** con **PayPal** (suscripción mensual automática; funciona para vendedores en
+  República Dominicana y retiro a banco local). Stripe queda como alternativa opcional. Sin anuncios,
+  resolución hasta 8K, prioridad en la cola y límites más altos. El usuario cancela desde la página
+  Premium o desde PayPal y conserva el mes ya pagado.
 - **Gratuito: 2 anuncios antes de cada descarga.** El servidor mide la duración de cada anuncio (15 s por
   defecto) y la descarga exige haberlos visto, ligada al mismo usuario, enlace y opción, y de un solo uso:
   no se puede saltar desde el navegador. Si no configuras anuncios externos se muestra un anuncio propio
@@ -22,7 +24,19 @@ reintentos, deduplicación y entrega por streaming (con reanudación por `Range`
 - Todo se ajusta en `/admin`: precio (variable de entorno), número de anuncios, segundos por anuncio,
   código HTML de cada anuncio, suscripciones e ingresos mensuales.
 
-**Configurar Stripe:** crea las claves en el panel de Stripe, define `VDP_STRIPE_SECRET_KEY`,
+**Configurar PayPal (recomendado):**
+
+1. Crea o convierte tu cuenta en **cuenta Business** en paypal.com (República Dominicana) y vincula tu banco
+   para retirar (PayPal indica Banco Popular como opción en RD).
+2. En <https://developer.paypal.com> → *Apps & Credentials*, crea una app en **Sandbox** y copia
+   `VDP_PAYPAL_CLIENT_ID` y `VDP_PAYPAL_CLIENT_SECRET` (`VDP_PAYPAL_MODE=sandbox`).
+3. Ejecuta `python scripts/paypal_setup.py` y copia el plan que muestra en `VDP_PAYPAL_PLAN_ID`.
+4. En la app de PayPal agrega un webhook a `https://TU-DOMINIO/api/billing/paypal/webhook` con los eventos
+   `BILLING.SUBSCRIPTION.*` y `PAYMENT.SALE.COMPLETED`; copia su ID en `VDP_PAYPAL_WEBHOOK_ID`.
+5. Prueba una suscripción con una cuenta de comprador sandbox. Cuando funcione, repite los pasos 2–4 en
+   modo **Live** (`VDP_PAYPAL_MODE=live`) para cobrar de verdad.
+
+**Configurar Stripe (opcional, no disponible para cuentas de RD):** crea las claves en el panel de Stripe, define `VDP_STRIPE_SECRET_KEY`,
 `VDP_PUBLIC_BASE_URL`, crea un webhook a `https://TU-DOMINIO/api/billing/webhook` con los eventos listados
 en `.env.example` y copia su secreto en `VDP_STRIPE_WEBHOOK_SECRET`. Activa el portal de cliente en
 *Settings → Billing → Customer portal*. Prueba primero con claves `sk_test_` y la tarjeta 4242 4242 4242 4242.
@@ -136,6 +150,10 @@ interactiva de la API está en <http://localhost:8000/api/docs>.
 | `VDP_FILE_TTL_MINUTES` | `60` | Minutos que se conserva cada archivo |
 | `VDP_STORAGE_QUOTA_MB` | `20480` | Si se supera, no se aceptan trabajos nuevos |
 | `VDP_ANALYZE_CACHE_MINUTES` | `20` | Caché de análisis por enlace |
+| `VDP_PAYPAL_CLIENT_ID` / `VDP_PAYPAL_CLIENT_SECRET` | vacío | Credenciales de la app de PayPal |
+| `VDP_PAYPAL_MODE` | `sandbox` | `sandbox` (pruebas) o `live` (cobros reales) |
+| `VDP_PAYPAL_PLAN_ID` | vacío | Plan mensual (se crea con `scripts/paypal_setup.py`) |
+| `VDP_PAYPAL_WEBHOOK_ID` | vacío | ID del webhook de PayPal (para verificar firmas) |
 | `VDP_STRIPE_SECRET_KEY` | vacío | Clave secreta de Stripe; vacía = suscripción deshabilitada |
 | `VDP_STRIPE_WEBHOOK_SECRET` | vacío | Secreto del webhook de Stripe (`whsec_…`) |
 | `VDP_STRIPE_PRICE_ID` | vacío | Precio de Stripe opcional; si falta se usa `VDP_PREMIUM_PRICE_CENTS` |
@@ -167,7 +185,7 @@ y escalado: [docs/DEPLOY.md](docs/DEPLOY.md).
 .venv/bin/python -m pytest -q tests
 ```
 
-Resultado en el entorno de desarrollo: **129 pruebas superadas, 13 omitidas** (las omitidas son las
+Resultado en el entorno de desarrollo: **137 pruebas superadas, 13 omitidas** (las omitidas son las
 pruebas en vivo, que requieren internet). Cubren:
 
 - **Seguridad:** 15 rangos de IP privadas/reservadas, 15 tipos de URL maliciosas (esquemas `file:`,
@@ -186,6 +204,9 @@ pruebas en vivo, que requieren internet). Cubren:
   ni usar los de otro usuario), sesión de pago de 5 USD/mes, webhooks firmados con la librería oficial de
   Stripe (alta, cancelación, pago fallido, firma inválida), confirmación al volver del pago, restauración
   con código y límite de 3 navegadores, estadísticas de ingresos y migración de bases de datos antiguas.
+- **PayPal:** suscripción completa (crear → aprobar → volver → Premium), nadie puede reclamar la suscripción
+  de otro, rechazo de planes distintos, cancelación conservando el mes pagado, webhooks con firma verificada
+  y estado siempre consultado en la API de PayPal (un evento falso no cambia nada), pago fallido y renovación.
 
 Pruebas en vivo contra las plataformas reales (con enlaces que tengas derecho a descargar):
 

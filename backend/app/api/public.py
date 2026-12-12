@@ -24,7 +24,7 @@ from ..services.errors import FriendlyError, log_error
 from ..services.fileproc import MIME
 from ..services.jobs import ACTIVE, job_key, manager, storage_usage_bytes
 from ..services.settings_service import runtime_settings
-from .schemas import AnalyzeIn, BatchAnalyzeIn, DownloadIn, GateIn, RestoreIn
+from .schemas import AnalyzeIn, BatchAnalyzeIn, CheckoutIn, DownloadIn, GateIn, RestoreIn
 
 router = APIRouter(prefix="/api")
 
@@ -419,9 +419,42 @@ def billing_status(user: User = Depends(current_user), db: Session = Depends(get
 
 
 @router.post("/billing/checkout")
-def billing_checkout(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def billing_checkout(request: Request, body: CheckoutIn | None = None, user: User = Depends(current_user),
+                     db: Session = Depends(get_db)):
     enforce_rate(request, "checkout", 5)
-    return {"url": billing.create_checkout(db, user)}
+    return {"url": billing.create_checkout(db, user, body.provider if body else None)}
+
+
+@router.get("/billing/paypal/return", include_in_schema=False)
+def paypal_return(request: Request, subscription_id: str | None = Query(default=None, max_length=64),
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """PayPal redirige aquí tras aprobar el pago. Se verifica con la API y se vuelve a la página Premium."""
+    from fastapi.responses import RedirectResponse
+    from ..services import paypal
+    if not subscription_id or not re.fullmatch(r"I-[A-Z0-9]{6,40}", subscription_id):
+        return RedirectResponse("/#/premium?checkout=error", 303)
+    try:
+        paypal.confirm_return(db, user, subscription_id)
+    except FriendlyError as e:
+        log_error("billing", f"PayPal retorno: {e.code}", detail=e.message, user_id=user.id)
+        return RedirectResponse(f"/#/premium?checkout=error&code={e.code}", 303)
+    return RedirectResponse("/#/premium?checkout=success", 303)
+
+
+@router.post("/billing/cancel")
+def billing_cancel(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ..services import paypal
+    paypal.cancel(db, user)
+    return billing.status_for(db, user)
+
+
+@router.post("/billing/paypal/webhook", include_in_schema=False)
+async def paypal_webhook(request: Request, db: Session = Depends(get_db)):
+    from ..services import paypal
+    payload = await request.body()
+    if len(payload) > 512 * 1024:
+        raise HTTPException(413)
+    return await asyncio.to_thread(paypal.handle_webhook, db, payload, request.headers)
 
 
 @router.post("/billing/confirm/{session_id}")

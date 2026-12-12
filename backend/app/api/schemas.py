@@ -48,3 +48,7 @@ class BlockIn(BaseModel):
     ip: str = Field(min_length=3, max_length=64)
     reason: str | None = Field(default=None, max_length=255)
     minutes: int | None = Field(default=None, ge=1, le=525600)
+
+
+class CheckoutIn(BaseModel):
+    provider: str | None = Field(default=None, pattern=r"^(paypal|stripe)$")

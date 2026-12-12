@@ -43,6 +43,8 @@ class Subscription(Base):
     __tablename__ = "subscriptions"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     owner_user_id: Mapped[str] = mapped_column(String(32), index=True)
+    provider: Mapped[str | None] = mapped_column(String(20), default="stripe")  # stripe | paypal
+    provider_subscription_id: Mapped[str | None] = mapped_column(String(64), index=True)  # p. ej. I-XXXX de PayPal
     stripe_customer_id: Mapped[str | None] = mapped_column(String(64), index=True)
     stripe_subscription_id: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
     status: Mapped[str] = mapped_column(String(30), default="incomplete")
@@ -55,9 +57,13 @@ class Subscription(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
     def is_active(self) -> bool:
+        grace = utcnow() - dt.timedelta(hours=12)
+        if self.status == "canceled" and self.cancel_at_period_end:
+            # cancelada por el usuario: conserva Premium hasta el final del periodo ya pagado
+            return bool(self.current_period_end and self.current_period_end > grace)
         if self.status not in ("active", "trialing"):
             return False
-        return self.current_period_end is None or self.current_period_end > utcnow() - dt.timedelta(hours=12)
+        return self.current_period_end is None or self.current_period_end > grace
 
 
 class AdGate(Base):

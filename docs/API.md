@@ -96,11 +96,14 @@ Historial del usuario (`has_more` para paginar). Borrar oculta la entrada (y can
 3. `POST /api/downloads` con `"gate_id"`. Sin él, un usuario gratuito recibe `402 ads_required`. La puerta es de un solo
    uso y vale solo para ese `token` + `option_id`.
 
-### Premium (Stripe)
+### Premium (PayPal o Stripe)
 | Método y ruta | Descripción |
 |---|---|
-| `GET /api/billing/status` | `premium`, datos de la suscripción (estado, renovación, `access_code`) y precio |
-| `POST /api/billing/checkout` | Crea la sesión de pago de Stripe → `{"url"}` (redirigir al usuario) |
+| `GET /api/billing/status` | `premium`, suscripción (estado, renovación, `access_code`, `provider`, `can_cancel`) y `billing.providers` |
+| `POST /api/billing/checkout` | `{"provider": "paypal"\|"stripe"}` (opcional; por defecto PayPal) → `{"url"}` para redirigir |
+| `GET /api/billing/paypal/return` | PayPal vuelve aquí con `subscription_id`; se verifica en la API y redirige a `/#/premium` |
+| `POST /api/billing/cancel` | Cancela la suscripción de PayPal (solo quien pagó); conserva Premium hasta fin de periodo |
+| `POST /api/billing/paypal/webhook` | Webhook de PayPal (firma verificada con la API de PayPal) |
 | `POST /api/billing/confirm/{session_id}` | Al volver de Stripe confirma y activa (respaldo del webhook) |
 | `POST /api/billing/portal` | Portal de cliente de Stripe para cambiar tarjeta o cancelar → `{"url"}` |
 | `POST /api/billing/restore` | `{"code": "VDP-XXXX-XXXX-XXXX"}` activa Premium en este navegador (máx. 3) |

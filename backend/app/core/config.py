@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     premium_price_cents: int = 500       # 5,00 USD
     premium_currency: str = "usd"
     public_base_url: str = "http://localhost:8000"
+    # PayPal (disponible en República Dominicana y la mayoría de países)
+    paypal_client_id: str = ""
+    paypal_client_secret: str = ""
+    paypal_plan_id: str = ""             # P-XXXX, se crea con scripts/paypal_setup.py
+    paypal_webhook_id: str = ""          # ID del webhook en el panel de desarrollador de PayPal
+    paypal_mode: str = "sandbox"         # sandbox | live
 
     # Detrás de un proxy inverso (nginx) para obtener la IP real del cliente.
     trust_proxy_headers: bool = False

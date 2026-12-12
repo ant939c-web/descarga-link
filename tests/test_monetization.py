@@ -141,8 +141,9 @@ def test_checkout_creates_5_usd_monthly_session(monkeypatch):
     c = new_client()
     uid = user_id_of(c)
     cfg = c.get("/api/billing/status").json()["billing"]
-    assert cfg == {"enabled": True, "price_cents": 500, "currency": "usd", "interval": "month"}
-    r = c.post("/api/billing/checkout")
+    assert cfg["enabled"] and "stripe" in cfg["providers"]
+    assert (cfg["price_cents"], cfg["currency"], cfg["interval"]) == (500, "usd", "month")
+    r = c.post("/api/billing/checkout", json={"provider": "stripe"})
     assert r.json()["url"].startswith("https://checkout.stripe.com/")
     item = captured["line_items"][0]["price_data"]
     assert item["unit_amount"] == 500 and item["currency"] == "usd" and item["recurring"] == {"interval": "month"}

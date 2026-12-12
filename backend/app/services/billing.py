@@ -22,8 +22,13 @@ MAX_DEVICES = 3
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # sin 0/O/1/I para evitar confusiones
 
 
-def enabled() -> bool:
+def stripe_enabled() -> bool:
     return bool(get_settings().stripe_secret_key)
+
+
+def enabled() -> bool:
+    from . import paypal
+    return stripe_enabled() or paypal.enabled()
 
 
 def _client():
@@ -40,9 +45,11 @@ def new_access_code() -> str:
 
 
 def public_config() -> dict:
+    from . import paypal
     s = get_settings()
-    return {"enabled": enabled(), "price_cents": s.premium_price_cents, "currency": s.premium_currency,
-            "interval": "month"}
+    providers = (["paypal"] if paypal.enabled() else []) + (["stripe"] if stripe_enabled() else [])
+    return {"enabled": bool(providers), "providers": providers, "price_cents": s.premium_price_cents,
+            "currency": s.premium_currency, "interval": "month"}
 
 
 # ------------------------------------------------------------------ estado
@@ -67,16 +74,25 @@ def status_for(db: Session, user: User) -> dict:
             "current_period_end": sub.current_period_end.isoformat() + "Z" if sub.current_period_end else None,
             "cancel_at_period_end": sub.cancel_at_period_end,
             "access_code": sub.access_code,
-            "can_manage": bool(sub.stripe_customer_id),
+            "provider": sub.provider or "stripe",
+            "is_owner": sub.owner_user_id == user.id,
+            "can_manage": (sub.provider or "stripe") == "stripe" and bool(sub.stripe_customer_id),
+            "can_cancel": sub.provider == "paypal" and sub.owner_user_id == user.id and sub.status == "active",
         }
     return out
 
 
 # ------------------------------------------------------------------ checkout
-def create_checkout(db: Session, user: User) -> str:
+def create_checkout(db: Session, user: User, provider: str | None = None) -> str:
+    from . import paypal
     s = get_settings()
     if is_premium(db, user):
         raise FriendlyError("already_premium", "Ya tienes Premium activo.", 409)
+    provider = provider or ("paypal" if paypal.enabled() else "stripe")
+    if provider == "paypal":
+        if not paypal.enabled():
+            raise FriendlyError("billing_disabled", "PayPal no está configurado en este servidor.", 503)
+        return paypal.create_subscription(user)
     st = _client()
     line_item = ({"price": s.stripe_price_id, "quantity": 1} if s.stripe_price_id else {
         "price_data": {"currency": s.premium_currency, "unit_amount": s.premium_price_cents,
@@ -133,7 +149,8 @@ def _apply_subscription_object(db: Session, sub_obj, *, user_id: str | None = No
     if sub is None:
         if not user_id:
             raise ValueError("suscripción sin usuario asociado")
-        sub = Subscription(owner_user_id=user_id, stripe_subscription_id=sid, access_code=new_access_code())
+        sub = Subscription(owner_user_id=user_id, provider="stripe", stripe_subscription_id=sid,
+                           access_code=new_access_code())
         db.add(sub)
     sub.stripe_customer_id = sub_obj.get("customer") or sub.stripe_customer_id
     sub.status = sub_obj.get("status") or sub.status

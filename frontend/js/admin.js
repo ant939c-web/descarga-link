@@ -44,7 +44,7 @@ const sections = {
         <div class="kpi"><small>En proceso</small><div>${s.queue.running}</div><span>${s.queue.queued} en cola</span></div>
         <div class="kpi"><small>Almacenamiento</small><div>${fmt.bytes(s.storage.used_bytes)}</div><span>${pct}% de ${fmt.bytes(s.storage.quota_bytes)} · disco libre ${fmt.bytes(s.storage.disk_free_bytes)}</span></div>
         <div class="kpi"><small>Procesado (14 días)</small><div>${fmt.bytes(s.bytes_processed)}</div><span>archivos entregados</span></div>
-        <div class="kpi"><small>Ingresos mensuales</small><div>$${(s.monetization.mrr_cents / 100).toFixed(2)}</div><span>${s.monetization.subscriptions_active} suscripciones activas${s.monetization.billing_enabled ? "" : " · Stripe sin configurar"}</span></div>
+        <div class="kpi"><small>Ingresos mensuales</small><div>$${(s.monetization.mrr_cents / 100).toFixed(2)}</div><span>${s.monetization.subscriptions_active} suscripciones activas${s.monetization.billing_enabled ? "" : " · pagos sin configurar"}</span></div>
         <div class="kpi"><small>Anuncios vistos (14 días)</small><div>${s.monetization.ad_views}</div><span>${s.monetization.ad_gates_completed} descargas con anuncios</span></div>
         <div class="kpi"><small>Errores 24 h</small><div>${s.errors_24h}</div><span><a href="#" data-goto="errors">ver registro</a></span></div>
       </div>
@@ -207,12 +207,12 @@ const sections = {
     const d = await api(`/api/admin/subscriptions?page=${page}`);
     const ST = { active: "Activa", trialing: "Prueba", past_due: "Pago pendiente", canceled: "Cancelada", unpaid: "Impaga", incomplete: "Incompleta", incomplete_expired: "Expirada" };
     content().innerHTML = `<div class="panel"><h3>${icon("card")}Suscripciones Premium</h3>
-      <p style="color:var(--muted);font-size:.88rem;margin-top:0">Los reembolsos y cambios de precio se gestionan en el panel de Stripe.</p>
-      <div class="table-wrap"><table class="table"><thead><tr><th>Alta</th><th>Correo</th><th>Estado</th><th>Renovación</th><th>Navegadores</th><th>Stripe</th></tr></thead><tbody>
-      ${d.items.map((x) => `<tr><td>${fmt.date(x.created_at)}</td><td>${esc(x.email || "—")}</td>
+      <p style="color:var(--muted);font-size:.88rem;margin-top:0">Los reembolsos se gestionan en el panel de PayPal (o de Stripe, según el método de pago).</p>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Alta</th><th>Pago</th><th>Correo</th><th>Estado</th><th>Renovación</th><th>Navegadores</th><th>ID</th></tr></thead><tbody>
+      ${d.items.map((x) => `<tr><td>${fmt.date(x.created_at)}</td><td>${x.provider === "paypal" ? "PayPal" : "Stripe"}</td><td>${esc(x.email || "—")}</td>
         <td><span class="chip ${x.active ? "completed" : "failed"}">${ST[x.status] || esc(x.status)}</span>${x.cancel_at_period_end ? '<br><small style="color:var(--faint)">cancela al final del periodo</small>' : ""}</td>
-        <td>${fmt.date(x.current_period_end)}</td><td>${x.devices} / 3</td><td><small>${esc(x.stripe_customer_id || "")}<br>${esc(x.stripe_subscription_id || "")}</small></td></tr>`).join("")
-        || `<tr><td colspan="6" style="color:var(--faint)">Aún no hay suscripciones.</td></tr>`}</tbody></table></div>${pager(page, d.has_more)}</div>`;
+        <td>${fmt.date(x.current_period_end)}</td><td>${x.devices} / 3</td><td><small>${esc(x.stripe_customer_id || "")}<br>${esc(x.provider_subscription_id || "")}</small></td></tr>`).join("")
+        || `<tr><td colspan="7" style="color:var(--faint)">Aún no hay suscripciones.</td></tr>`}</tbody></table></div>${pager(page, d.has_more)}</div>`;
     bindPager((p) => sections.subscriptions(p));
   },
 
