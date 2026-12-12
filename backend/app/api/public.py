@@ -17,14 +17,14 @@ from ..core.db import AnalyzeLog, Job, User, get_db, session_scope
 from ..core.security import current_user, client_ip, enforce_rate
 from ..core.urlguard import egress_guard, is_public_ip, normalize_url, UrlValidationError
 from ..platforms.registry import adapter_state, all_adapters, get_adapter
-from ..services import metadata
+from ..services import adgate, billing, metadata
 from ..services.access import (check_quotas, downloads_today, find_reusable, option_restriction, resolve_link,
                                user_plan)
 from ..services.errors import FriendlyError, log_error
 from ..services.fileproc import MIME
 from ..services.jobs import ACTIVE, job_key, manager, storage_usage_bytes
 from ..services.settings_service import runtime_settings
-from .schemas import AnalyzeIn, BatchAnalyzeIn, DownloadIn
+from .schemas import AnalyzeIn, BatchAnalyzeIn, DownloadIn, GateIn, RestoreIn
 
 router = APIRouter(prefix="/api")
 
@@ -61,7 +61,11 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
         "plan": plan,
         "downloads_today": downloads_today(db, user.id),
         "limits": {k: _limits()[k] for k in ("max_filesize_mb", "max_duration_seconds", "file_ttl_minutes")},
-        "ads": [slot for slot, cfg in ads["slots"].items() if show_ads and cfg.get("enabled") and cfg.get("html")],
+        "ads": [slot for slot, cfg in ads["slots"].items()
+                if show_ads and cfg.get("enabled") and cfg.get("html") and not slot.startswith("download_")],
+        "ads_per_download": adgate.required_for(user),
+        "ad_seconds": adgate.config()["ad_seconds"],
+        "billing": billing.public_config(),
     }
 
 
@@ -70,7 +74,14 @@ def ad_slot(slot: str):
     """Documento aislado con el código del anuncio. Se inserta en un <iframe sandbox> sin allow-same-origin,
     así el anuncio no puede leer cookies ni modificar la página ni bloquear las descargas."""
     cfg = runtime_settings.get("ads")["slots"].get(slot)
-    if not runtime_settings.get("ads")["enabled"] or not cfg or not cfg.get("enabled"):
+    is_download_slot = slot in ("download_1", "download_2")
+    configured = runtime_settings.get("ads")["enabled"] and cfg and cfg.get("enabled") and cfg.get("html")
+    if is_download_slot and not configured:
+        return Response(_house_ad(slot), media_type="text/html", headers={
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; "
+                                       "frame-ancestors 'self'",
+            "X-Frame-Options": "SAMEORIGIN", "Cache-Control": "no-cache"})
+    if not configured:
         raise HTTPException(404)
     html = f"<!doctype html><html><head><meta charset=utf-8><style>html,body{{margin:0;background:transparent;" \
            f"display:flex;justify-content:center;align-items:center;min-height:100%}}</style></head>" \
@@ -78,6 +89,26 @@ def ad_slot(slot: str):
     return Response(html, media_type="text/html", headers={
         "Content-Security-Policy": "default-src https: data: 'unsafe-inline' 'unsafe-eval'; frame-ancestors 'self'",
         "X-Frame-Options": "SAMEORIGIN", "Cache-Control": "no-cache"})
+
+
+def _house_ad(slot: str) -> str:
+    """Anuncio propio (promoción de Premium) cuando no hay anuncios externos configurados."""
+    price = billing.public_config()
+    amount = f"{price['price_cents'] / 100:.2f}".replace(".00", "")
+    variant = slot.endswith("2")
+    title = "Descarga sin esperas" if variant else "Sin anuncios por solo $" + amount + " al mes"
+    body = ("Con Premium tus descargas empiezan al instante, con prioridad en la cola y hasta 8K."
+            if variant else "Hazte Premium y olvídate de los anuncios antes de cada descarga.")
+    return f"""<!doctype html><html lang=es><head><meta charset=utf-8><style>
+html,body{{margin:0;height:100%;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}}
+body{{display:grid;place-items:center;background:linear-gradient(135deg,#1e3a8a,#4c1d95);color:#fff;text-align:center}}
+.b{{padding:24px}}h1{{margin:0 0 10px;font-size:clamp(20px,5vw,30px);letter-spacing:-.02em}}
+p{{margin:0 auto 18px;max-width:420px;opacity:.9;line-height:1.5}}
+a{{display:inline-block;background:#fff;color:#3730a3;font-weight:700;padding:12px 22px;border-radius:12px;
+text-decoration:none}}small{{display:block;margin-top:14px;opacity:.6;font-size:11px;letter-spacing:.1em}}
+</style></head><body><div class=b><h1>{title}</h1><p>{body}</p>
+<a href="/#/premium" target="_blank" rel="noopener">Ver Premium · ${amount}/mes</a>
+<small>ANUNCIO DE VIDEO DOWNLOADER PRO</small></div></body></html>"""
 
 
 # ---------------------------------------------------------------- análisis
@@ -239,6 +270,7 @@ async def create_download(body: DownloadIn, request: Request, user: User = Depen
         return {"job": _job_out(mine), "deduplicated": True}
 
     check_quotas(db, user, manager.queue_size(), storage_usage_bytes())
+    adgate.consume(db, user, body.gate_id, body.token, option.id)
     job = Job(user_id=user.id, platform=result.platform, url=result.webpage_url, canonical_key=key,
               option_id=option.id, option_label=_option_label(option), format_spec=option.format_spec,
               kind=option.kind, ext=option.ext, strip_audio=option.strip_audio, title=result.title,
@@ -252,7 +284,7 @@ async def create_download(body: DownloadIn, request: Request, user: User = Depen
     db.add(job)
     db.commit()
     if not reused:
-        priority = 1 if user.plan == "premium" else 5
+        priority = 1 if user_plan(user)["name"] == "premium" else 5
         await manager.enqueue(job.id, priority)
     return {"job": _job_out(job), "deduplicated": bool(reused)}
 
@@ -306,7 +338,7 @@ async def retry_download(job_id: str, request: Request, user: User = Depends(cur
     job.file_path = job.file_name = None
     job.file_size = job.finished_at = None
     db.commit()
-    await manager.enqueue(job.id, 1 if user.plan == "premium" else 5)
+    await manager.enqueue(job.id, 1 if user_plan(user)["name"] == "premium" else 5)
     return {"job": _job_out(job)}
 
 
@@ -355,3 +387,65 @@ def clear_history(user: User = Depends(current_user), db: Session = Depends(get_
             manager.cancel(job.id)
         job.hidden = True
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- anuncios por descarga
+@router.post("/ads/gate")
+def ads_gate(body: GateIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    enforce_rate(request, "adgate", 30)
+    result = metadata.cache.get(body.token)
+    if result is None:
+        raise HTTPException(410, detail={"code": "analysis_expired",
+                                         "message": "El análisis expiró. Analiza el enlace de nuevo."})
+    if result.option(body.option_id) is None:
+        raise HTTPException(404, detail={"code": "option_not_found", "message": "Esa opción no está disponible."})
+    return adgate.create(db, user, body.token, body.option_id)
+
+
+@router.post("/ads/gate/{gate_id}/start/{index}")
+def ads_start(gate_id: str, index: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return adgate.start(db, user, gate_id, index)
+
+
+@router.post("/ads/gate/{gate_id}/complete/{index}")
+def ads_complete(gate_id: str, index: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return adgate.complete(db, user, gate_id, index)
+
+
+# ---------------------------------------------------------------- Premium / pagos
+@router.get("/billing/status")
+def billing_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return billing.status_for(db, user)
+
+
+@router.post("/billing/checkout")
+def billing_checkout(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    enforce_rate(request, "checkout", 5)
+    return {"url": billing.create_checkout(db, user)}
+
+
+@router.post("/billing/confirm/{session_id}")
+def billing_confirm(session_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not re.fullmatch(r"cs_[A-Za-z0-9_]{10,200}", session_id):
+        raise HTTPException(400, detail={"code": "bad_session", "message": "Sesión de pago inválida."})
+    return billing.confirm_checkout(db, user, session_id)
+
+
+@router.post("/billing/portal")
+def billing_portal(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return {"url": billing.portal_url(db, user)}
+
+
+@router.post("/billing/restore")
+def billing_restore(body: RestoreIn, request: Request, user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    enforce_rate(request, "restore", 5)  # evita adivinar códigos por fuerza bruta
+    return billing.restore(db, user, body.code)
+
+
+@router.post("/billing/webhook", include_in_schema=False)
+async def billing_webhook(request: Request, db: Session = Depends(get_db)):
+    payload = await request.body()
+    if len(payload) > 512 * 1024:
+        raise HTTPException(413)
+    return billing.handle_webhook(db, payload, request.headers.get("stripe-signature"))

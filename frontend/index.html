@@ -23,8 +23,10 @@
         <a href="#/plataformas" data-route="platforms">Plataformas</a>
         <a href="#/descargas" data-route="downloads">Descargas</a>
         <a href="#/historial" data-route="history">Historial</a>
+        <a href="#/premium" data-route="premium" class="nav-premium">Premium</a>
       </nav>
       <div class="header-actions">
+        <a class="btn btn-sm premium-btn" href="#/premium" id="premium-btn"><span data-icon="gem"></span><span class="lbl">Premium</span></a>
         <a class="icon-btn" href="#/descargas" title="Descargas" aria-label="Descargas" id="dl-btn" data-icon="download"><span class="badge-dot" id="dl-count" hidden>0</span></a>
         <a class="icon-btn" href="#/historial" title="Historial" aria-label="Historial" data-icon="history"></a>
         <button class="icon-btn" id="settings-btn" title="Configuración" aria-label="Configuración" data-icon="settings"></button>
@@ -119,6 +121,11 @@
       </div>
     </div>
 
+    <!-- PREMIUM -->
+    <div data-view="premium" class="page" hidden>
+      <div class="container" id="premium-view"></div>
+    </div>
+
     <div class="container"><div class="ad-slot" data-ad="footer" hidden></div></div>
   </main>
 
@@ -136,12 +143,26 @@
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
 
+  <template id="adgate-tpl">
+    <div class="modal-backdrop">
+      <div class="modal adgate" role="dialog" aria-modal="true" aria-labelledby="adgate-title">
+        <header><h2 id="adgate-title">Anuncio <span data-n>1</span> de <span data-total>2</span></h2><button class="icon-btn" data-close aria-label="Cancelar descarga" data-icon="x"></button></header>
+        <div class="modal-body">
+          <p class="adgate-sub">Tu descarga empieza después de los anuncios. <a href="#/premium" data-close-link>Quítalos con Premium por <b data-price>$5</b>/mes</a>.</p>
+          <div class="adgate-frame"><iframe title="Anuncio" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe></div>
+          <div class="adgate-steps" data-steps></div>
+          <button class="btn btn-primary btn-lg" data-continue disabled><span class="spinner"></span><span data-label>Espera 15 s</span></button>
+        </div>
+      </div>
+    </div>
+  </template>
+
   <template id="settings-tpl">
     <div class="modal-backdrop" data-close>
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <header><h2 id="settings-title">Configuración</h2><button class="icon-btn" data-close aria-label="Cerrar" data-icon="x"></button></header>
         <div class="modal-body">
-          <div class="plan-box"><div><small style="color:var(--faint)">Tu plan</small><br><b id="s-plan">—</b></div><div style="text-align:right;min-width:150px"><small style="color:var(--faint)">Descargas hoy</small><div id="s-usage">—</div><div class="meter"><div id="s-meter" style="width:0"></div></div></div></div>
+          <div class="plan-box"><div><small style="color:var(--faint)">Tu plan</small><br><b id="s-plan">—</b><br><a href="#/premium" data-close-link id="s-upgrade" style="font-size:.85rem">Ver Premium</a></div><div style="text-align:right;min-width:150px"><small style="color:var(--faint)">Descargas hoy</small><div id="s-usage">—</div><div class="meter"><div id="s-meter" style="width:0"></div></div></div></div>
           <div class="setting"><div>Guardar automáticamente<small>Al terminar, enviar el archivo al dispositivo sin pulsar “Guardar”.</small></div><label class="switch"><input type="checkbox" id="s-autosave"><span></span></label></div>
           <div class="setting"><div>Notificar al terminar<small>Aviso del navegador cuando una descarga esté lista.</small></div><label class="switch"><input type="checkbox" id="s-notify"><span></span></label></div>
           <div class="setting"><div>Calidad preferida<small>Se resalta al mostrar las opciones.</small></div>

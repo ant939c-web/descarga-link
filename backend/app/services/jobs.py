@@ -104,7 +104,9 @@ class JobManager:
                 return
             from ..core.db import User
             user = db.get(User, job.user_id)
-            plan = runtime_settings.get("plans").get(user.plan if user else "free", {})
+            from .billing import is_premium
+            plan_name = "premium" if user and is_premium(db, user) else "free"
+            plan = runtime_settings.get("plans").get(plan_name, {})
             adapter = get_adapter(job.platform)
             job.status, job.started_at, job.attempts = "running", utcnow(), job.attempts + 1
             req = DownloadRequest(

@@ -34,6 +34,44 @@ class User(Base):
     last_ip: Mapped[str | None] = mapped_column(String(64))
     blocked: Mapped[bool] = mapped_column(Boolean, default=False)
     note: Mapped[str | None] = mapped_column(String(255))
+    # Suscripción de pago vinculada (varios navegadores pueden compartirla con el código de acceso)
+    subscription_id: Mapped[str | None] = mapped_column(String(32), index=True)
+
+
+class Subscription(Base):
+    """Suscripción Premium pagada con Stripe."""
+    __tablename__ = "subscriptions"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    owner_user_id: Mapped[str] = mapped_column(String(32), index=True)
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="incomplete")
+    # active | trialing | past_due | canceled | unpaid | incomplete | incomplete_expired
+    current_period_end: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, default=False)
+    access_code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+    def is_active(self) -> bool:
+        if self.status not in ("active", "trialing"):
+            return False
+        return self.current_period_end is None or self.current_period_end > utcnow() - dt.timedelta(hours=12)
+
+
+class AdGate(Base):
+    """Anuncios que un usuario gratuito debe ver antes de una descarga concreta."""
+    __tablename__ = "ad_gates"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(String(32), index=True)
+    token: Mapped[str] = mapped_column(String(64))
+    option_id: Mapped[str] = mapped_column(String(16))
+    required: Mapped[int] = mapped_column(Integer)
+    seconds: Mapped[int] = mapped_column(Integer)
+    views: Mapped[list] = mapped_column(JSON, default=list)  # [{"started": ts, "completed": ts|None}]
+    consumed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class Job(Base):
@@ -133,7 +171,23 @@ def init_engine(url: str | None = None):
             cur.close()
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     Base.metadata.create_all(_engine)
+    _add_missing_columns(_engine)
     return _engine
+
+
+def _add_missing_columns(engine) -> None:
+    """Migración ligera: agrega columnas nuevas (anulables) a tablas existentes sin perder datos."""
+    from sqlalchemy import inspect, text
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            existing = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name not in existing and col.nullable:
+                    ctype = col.type.compile(dialect=engine.dialect)
+                    conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{col.name}" {ctype}'))
 
 
 def get_engine():

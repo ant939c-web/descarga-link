@@ -83,9 +83,14 @@ def resolve_link(raw: str) -> tuple[str, PlatformAdapter, dict]:
     return url, adapter, {"key": ctype.key, "label": ctype.label}
 
 
+def effective_plan(user: User) -> str:
+    return getattr(user, "effective_plan", None) or user.plan
+
+
 def user_plan(user: User) -> dict:
     plans = runtime_settings.get("plans")
-    return {"name": user.plan, **plans.get(user.plan, plans["free"])}
+    name = effective_plan(user)
+    return {"name": name, **plans.get(name, plans["free"])}
 
 
 def option_restriction(option, user: User) -> str | None:

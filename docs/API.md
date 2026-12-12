@@ -87,6 +87,25 @@ Transmite el archivo (`Content-Disposition: attachment`). Admite `Range` → `20
 ### `GET /api/history?page=1&size=20` · `DELETE /api/history/{id}` · `DELETE /api/history`
 Historial del usuario (`has_more` para paginar). Borrar oculta la entrada (y cancela si está activa).
 
+### Anuncios por descarga (plan gratuito)
+`GET /api/me` indica `ads_per_download` (0 para Premium) y `ad_seconds`.
+
+1. `POST /api/ads/gate` `{"token", "option_id"}` → `{"gate_id", "required": 2, "seconds": 15, "ads": [{"index": 0, "url": "/api/ad/download_1"}, ...]}`
+2. Para cada anuncio en orden: `POST /api/ads/gate/{gate_id}/start/{i}` (devuelve `remaining`), mostrar `url` en un
+   `<iframe sandbox>` y, pasado el tiempo, `POST /api/ads/gate/{gate_id}/complete/{i}` (`425 too_early` si se adelanta).
+3. `POST /api/downloads` con `"gate_id"`. Sin él, un usuario gratuito recibe `402 ads_required`. La puerta es de un solo
+   uso y vale solo para ese `token` + `option_id`.
+
+### Premium (Stripe)
+| Método y ruta | Descripción |
+|---|---|
+| `GET /api/billing/status` | `premium`, datos de la suscripción (estado, renovación, `access_code`) y precio |
+| `POST /api/billing/checkout` | Crea la sesión de pago de Stripe → `{"url"}` (redirigir al usuario) |
+| `POST /api/billing/confirm/{session_id}` | Al volver de Stripe confirma y activa (respaldo del webhook) |
+| `POST /api/billing/portal` | Portal de cliente de Stripe para cambiar tarjeta o cancelar → `{"url"}` |
+| `POST /api/billing/restore` | `{"code": "VDP-XXXX-XXXX-XXXX"}` activa Premium en este navegador (máx. 3) |
+| `POST /api/billing/webhook` | Webhook de Stripe (firma `Stripe-Signature` verificada) |
+
 ### `GET /api/ad/{slot}`
 Documento HTML aislado de un espacio publicitario (para `<iframe sandbox>`).
 
@@ -106,4 +125,6 @@ modifican estado deben enviar la cabecera `X-Requested-With: vdp` (protección C
 | `GET /settings` · `PUT /settings/{limits\|plans\|ads\|abuse}` | Configuración (validada: claves y tipos) |
 | `GET /adapters` · `PATCH /adapters/{key}` | Adaptadores · `{"enabled": bool}` |
 | `POST /adapters/{key}/verify` | `{"url": "..."}` análisis + descarga real; marca `verified` solo si todo funciona |
+| `GET /subscriptions` | Suscripciones: correo, estado, renovación, navegadores, IDs de Stripe |
+| `PUT /settings/monetization` | `{"ad_gate_enabled", "ads_per_download", "ad_seconds"}` |
 | `GET /blocks` · `POST /blocks` · `DELETE /blocks/{ip}` | Bloqueos por abuso · `{"ip", "reason", "minutes"}` (sin minutos = permanente) |

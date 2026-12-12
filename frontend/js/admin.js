@@ -44,6 +44,8 @@ const sections = {
         <div class="kpi"><small>En proceso</small><div>${s.queue.running}</div><span>${s.queue.queued} en cola</span></div>
         <div class="kpi"><small>Almacenamiento</small><div>${fmt.bytes(s.storage.used_bytes)}</div><span>${pct}% de ${fmt.bytes(s.storage.quota_bytes)} · disco libre ${fmt.bytes(s.storage.disk_free_bytes)}</span></div>
         <div class="kpi"><small>Procesado (14 días)</small><div>${fmt.bytes(s.bytes_processed)}</div><span>archivos entregados</span></div>
+        <div class="kpi"><small>Ingresos mensuales</small><div>$${(s.monetization.mrr_cents / 100).toFixed(2)}</div><span>${s.monetization.subscriptions_active} suscripciones activas${s.monetization.billing_enabled ? "" : " · Stripe sin configurar"}</span></div>
+        <div class="kpi"><small>Anuncios vistos (14 días)</small><div>${s.monetization.ad_views}</div><span>${s.monetization.ad_gates_completed} descargas con anuncios</span></div>
         <div class="kpi"><small>Errores 24 h</small><div>${s.errors_24h}</div><span><a href="#" data-goto="errors">ver registro</a></span></div>
       </div>
       <div class="panel"><h3>${icon("chart")}Descargas por día</h3>
@@ -173,20 +175,45 @@ const sections = {
   },
 
   async ads() {
-    const s = (await api("/api/admin/settings")).ads;
-    const names = { top_banner: "Banner superior (debajo del buscador)", results: "Debajo de los resultados", footer: "Antes del pie de página" };
+    const all = await api("/api/admin/settings");
+    const s = all.ads, mon = all.monetization;
+    const names = { top_banner: "Banner superior (debajo del buscador)", results: "Debajo de los resultados", footer: "Antes del pie de página",
+      download_1: "Anuncio 1 antes de cada descarga (vacío = anuncio propio de Premium)", download_2: "Anuncio 2 antes de cada descarga (vacío = anuncio propio de Premium)" };
     content().innerHTML = `<div class="panel"><h3>${icon("megaphone")}Espacios publicitarios</h3>
       <p style="color:var(--muted);font-size:.9rem;margin-top:0">Cada anuncio se muestra en un iframe aislado (sandbox sin acceso a la página), en espacios fijos que nunca tapan los botones de descarga. El plan Premium puede ocultar la publicidad.</p>
-      <label class="field check"><input type="checkbox" id="ads-on" ${s.enabled ? "checked" : ""}>Publicidad activada globalmente</label>
+      <div class="card" style="padding:16px;margin-bottom:14px"><b>Anuncios por descarga (plan gratuito)</b>
+        <div class="form-grid" style="margin-top:10px">
+          <label class="field check"><input type="checkbox" id="m-on" ${mon.ad_gate_enabled ? "checked" : ""}>Exigir anuncios antes de descargar</label>
+          <label class="field">Anuncios por descarga<input type="number" min="0" max="5" id="m-n" value="${mon.ads_per_download}"></label>
+          <label class="field">Segundos mínimos por anuncio<input type="number" min="0" max="120" id="m-s" value="${mon.ad_seconds}"></label>
+        </div><button class="btn btn-primary btn-sm" style="margin-top:12px" id="save-mon">Guardar</button></div>
+      <label class="field check"><input type="checkbox" id="ads-on" ${s.enabled ? "checked" : ""}>Publicidad externa activada globalmente</label>
       ${Object.entries(s.slots).map(([k, cfg]) => `<div class="card" style="padding:16px;margin-top:14px"><label class="field check"><input type="checkbox" data-slot-on="${k}" ${cfg.enabled ? "checked" : ""}><b style="color:var(--text)">${names[k] || k}</b></label>
         <label class="field" style="margin-top:8px">Código HTML del anuncio<textarea data-slot-html="${k}" placeholder="<script async src=&quot;https://…&quot;></script>">${esc(cfg.html)}</textarea></label></div>`).join("")}
       <button class="btn btn-primary btn-sm" style="margin-top:16px" id="save-ads">Guardar publicidad</button></div>`;
+    $("#save-mon").onclick = () => guarded(async () => {
+      await api("/api/admin/settings/monetization", { method: "PUT", body: { ad_gate_enabled: $("#m-on").checked, ads_per_download: Number($("#m-n").value), ad_seconds: Number($("#m-s").value) } });
+      toast("Anuncios por descarga guardados");
+    });
     $("#save-ads").onclick = () => guarded(async () => {
       const slots = {};
       $$("[data-slot-on]").forEach((c) => (slots[c.dataset.slotOn] = { enabled: c.checked, html: $(`[data-slot-html="${c.dataset.slotOn}"]`).value }));
       await api("/api/admin/settings/ads", { method: "PUT", body: { enabled: $("#ads-on").checked, slots } });
       toast("Publicidad guardada");
     });
+  },
+
+  async subscriptions(page = 1) {
+    const d = await api(`/api/admin/subscriptions?page=${page}`);
+    const ST = { active: "Activa", trialing: "Prueba", past_due: "Pago pendiente", canceled: "Cancelada", unpaid: "Impaga", incomplete: "Incompleta", incomplete_expired: "Expirada" };
+    content().innerHTML = `<div class="panel"><h3>${icon("card")}Suscripciones Premium</h3>
+      <p style="color:var(--muted);font-size:.88rem;margin-top:0">Los reembolsos y cambios de precio se gestionan en el panel de Stripe.</p>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Alta</th><th>Correo</th><th>Estado</th><th>Renovación</th><th>Navegadores</th><th>Stripe</th></tr></thead><tbody>
+      ${d.items.map((x) => `<tr><td>${fmt.date(x.created_at)}</td><td>${esc(x.email || "—")}</td>
+        <td><span class="chip ${x.active ? "completed" : "failed"}">${ST[x.status] || esc(x.status)}</span>${x.cancel_at_period_end ? '<br><small style="color:var(--faint)">cancela al final del periodo</small>' : ""}</td>
+        <td>${fmt.date(x.current_period_end)}</td><td>${x.devices} / 3</td><td><small>${esc(x.stripe_customer_id || "")}<br>${esc(x.stripe_subscription_id || "")}</small></td></tr>`).join("")
+        || `<tr><td colspan="6" style="color:var(--faint)">Aún no hay suscripciones.</td></tr>`}</tbody></table></div>${pager(page, d.has_more)}</div>`;
+    bindPager((p) => sections.subscriptions(p));
   },
 
   async blocks() {

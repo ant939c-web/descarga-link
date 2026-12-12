@@ -14,6 +14,16 @@ class BatchAnalyzeIn(BaseModel):
 class DownloadIn(BaseModel):
     token: str = Field(min_length=8, max_length=64, pattern=r"^[a-f0-9]+$")
     option_id: str = Field(min_length=1, max_length=16, pattern=r"^[a-z0-9]+$")
+    gate_id: str | None = Field(default=None, max_length=32, pattern=r"^[a-f0-9]+$")
+
+
+class GateIn(BaseModel):
+    token: str = Field(min_length=8, max_length=64, pattern=r"^[a-f0-9]+$")
+    option_id: str = Field(min_length=1, max_length=16, pattern=r"^[a-z0-9]+$")
+
+
+class RestoreIn(BaseModel):
+    code: str = Field(min_length=12, max_length=32)
 
 
 class AdminLoginIn(BaseModel):

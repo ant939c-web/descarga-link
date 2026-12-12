@@ -40,6 +40,14 @@ def client():
         yield c
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _no_ad_gate_by_default(client):
+    """Las pruebas de descargas existentes no pasan por anuncios; test_monetization los activa."""
+    from app.services.settings_service import runtime_settings
+    runtime_settings.update("monetization", {"ad_gate_enabled": False})
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _reset_limits():
     from app.core.security import limiter

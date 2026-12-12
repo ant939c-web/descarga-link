@@ -35,9 +35,18 @@ def _defaults() -> dict:
                 "top_banner": {"enabled": False, "html": ""},
                 "results": {"enabled": False, "html": ""},
                 "footer": {"enabled": False, "html": ""},
+                # anuncios que se muestran antes de cada descarga (si están vacíos se muestra el anuncio
+                # propio de Premium)
+                "download_1": {"enabled": False, "html": ""},
+                "download_2": {"enabled": False, "html": ""},
             },
         },
         "abuse": {"auto_block_threshold": 60, "auto_block_minutes": 60},  # peticiones rechazadas/hora
+        "monetization": {
+            "ad_gate_enabled": True,     # usuarios gratuitos ven anuncios antes de descargar
+            "ads_per_download": 2,
+            "ad_seconds": 15,            # duración mínima de cada anuncio
+        },
     }
 
 

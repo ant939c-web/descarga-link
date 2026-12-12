@@ -9,6 +9,28 @@ reintentos, deduplicación y entrega por streaming (con reanudación por `Range`
 > Algunas plataformas (YouTube en particular) prohíben en sus términos descargar fuera de sus apps salvo
 > permiso del titular: el operador del servicio decide qué adaptadores activar desde `/admin`.
 
+## Monetización
+
+- **Premium: 5 USD/mes** con Stripe Checkout (suscripción mensual). Sin anuncios, resolución hasta 8K,
+  prioridad en la cola y límites más altos. Cancelación desde el portal de cliente de Stripe.
+- **Gratuito: 2 anuncios antes de cada descarga.** El servidor mide la duración de cada anuncio (15 s por
+  defecto) y la descarga exige haberlos visto, ligada al mismo usuario, enlace y opción, y de un solo uso:
+  no se puede saltar desde el navegador. Si no configuras anuncios externos se muestra un anuncio propio
+  que promociona Premium.
+- Como los usuarios son anónimos, al pagar se genera un **código de acceso** (`VDP-XXXX-XXXX-XXXX`) para
+  activar Premium en otro navegador o tras borrar cookies (máximo 3 navegadores).
+- Todo se ajusta en `/admin`: precio (variable de entorno), número de anuncios, segundos por anuncio,
+  código HTML de cada anuncio, suscripciones e ingresos mensuales.
+
+**Configurar Stripe:** crea las claves en el panel de Stripe, define `VDP_STRIPE_SECRET_KEY`,
+`VDP_PUBLIC_BASE_URL`, crea un webhook a `https://TU-DOMINIO/api/billing/webhook` con los eventos listados
+en `.env.example` y copia su secreto en `VDP_STRIPE_WEBHOOK_SECRET`. Activa el portal de cliente en
+*Settings → Billing → Customer portal*. Prueba primero con claves `sk_test_` y la tarjeta 4242 4242 4242 4242.
+
+**Anuncios externos:** pega el código de tu red publicitaria en `/admin → Publicidad → Anuncio 1/2 antes
+de cada descarga`. Se muestran en un iframe aislado; revisa que tu red permita ese formato (muchas,
+como AdSense, tienen reglas sobre anuncios en ventanas o con temporizador: confírmalo con tu proveedor).
+
 ## Contenido
 
 - [Arquitectura](#arquitectura)
@@ -114,6 +136,11 @@ interactiva de la API está en <http://localhost:8000/api/docs>.
 | `VDP_FILE_TTL_MINUTES` | `60` | Minutos que se conserva cada archivo |
 | `VDP_STORAGE_QUOTA_MB` | `20480` | Si se supera, no se aceptan trabajos nuevos |
 | `VDP_ANALYZE_CACHE_MINUTES` | `20` | Caché de análisis por enlace |
+| `VDP_STRIPE_SECRET_KEY` | vacío | Clave secreta de Stripe; vacía = suscripción deshabilitada |
+| `VDP_STRIPE_WEBHOOK_SECRET` | vacío | Secreto del webhook de Stripe (`whsec_…`) |
+| `VDP_STRIPE_PRICE_ID` | vacío | Precio de Stripe opcional; si falta se usa `VDP_PREMIUM_PRICE_CENTS` |
+| `VDP_PREMIUM_PRICE_CENTS` / `VDP_PREMIUM_CURRENCY` | `500` / `usd` | Precio mensual (5 USD) |
+| `VDP_PUBLIC_BASE_URL` | `http://localhost:8000` | URL pública para volver de Stripe |
 | `VDP_ENABLE_TEST_ADAPTER` | `false` | Solo pruebas automatizadas (habilita 127.0.0.1) |
 
 Los límites de solicitudes, planes (gratuito/premium), publicidad y adaptadores se editan en `/admin`
@@ -140,7 +167,7 @@ y escalado: [docs/DEPLOY.md](docs/DEPLOY.md).
 .venv/bin/python -m pytest -q tests
 ```
 
-Resultado en el entorno de desarrollo: **116 pruebas superadas, 13 omitidas** (las omitidas son las
+Resultado en el entorno de desarrollo: **129 pruebas superadas, 13 omitidas** (las omitidas son las
 pruebas en vivo, que requieren internet). Cubren:
 
 - **Seguridad:** 15 rangos de IP privadas/reservadas, 15 tipos de URL maliciosas (esquemas `file:`,
@@ -155,6 +182,10 @@ pruebas en vivo, que requieren internet). Cubren:
   comprobando con `ffprobe` resolución, presencia/ausencia de audio y códec MP3; además `Range`,
   deduplicación, aislamiento entre usuarios, progreso en vivo, cancelación + reintento, contenido 403,
   enlace sin video, historial y borrado, limpieza por TTL y verificación de adaptadores.
+- **Monetización:** 2 anuncios obligatorios (no se pueden saltar, ni completar antes de tiempo, ni reutilizar,
+  ni usar los de otro usuario), sesión de pago de 5 USD/mes, webhooks firmados con la librería oficial de
+  Stripe (alta, cancelación, pago fallido, firma inválida), confirmación al volver del pago, restauración
+  con código y límite de 3 navegadores, estadísticas de ingresos y migración de bases de datos antiguas.
 
 Pruebas en vivo contra las plataformas reales (con enlaces que tengas derecho a descargar):
 

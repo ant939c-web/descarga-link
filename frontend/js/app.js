@@ -50,9 +50,11 @@ function toast(message, type = "info", ms = 4200) {
 function platformOf(key) { return state.platforms.find((p) => p.key === key) || { key, name: key, color: "#94a3b8" }; }
 
 // ------------------------------------------------------------ router
-const ROUTES = { "": "home", "/": "home", "/plataformas": "platforms", "/descargas": "downloads", "/historial": "history" };
+const ROUTES = { "": "home", "/": "home", "/plataformas": "platforms", "/descargas": "downloads", "/historial": "history",
+  "/premium": "premium" };
+function hashQuery() { return new URLSearchParams((location.hash.split("?")[1]) || ""); }
 function route() {
-  const path = location.hash.replace(/^#/, "") || "/";
+  const path = (location.hash.replace(/^#/, "") || "/").split("?")[0];
   const view = ROUTES[path] || "home";
   $$("[data-view]").forEach((v) => (v.hidden = v.dataset.view !== view));
   $$(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === view));
@@ -60,6 +62,7 @@ function route() {
   $("#menu-btn").setAttribute("aria-expanded", "false");
   if (view === "history") loadHistory(true);
   if (view === "downloads") renderDownloads();
+  if (view === "premium") renderPremium();
   renderDock();
   if (view !== "home") window.scrollTo({ top: 0 });
 }
@@ -253,7 +256,16 @@ async function startDownload(token, optionId, btn) {
   const original = btn.innerHTML;
   btn.innerHTML = `<span class="spinner"></span>Preparando…`;
   try {
-    const { job, deduplicated } = await api("/api/downloads", { method: "POST", body: { token, option_id: optionId } });
+    if (!state.me) state.me = await api("/api/me");
+    let gateId = null;
+    if (state.me.ads_per_download > 0) {
+      const gate = await api("/api/ads/gate", { method: "POST", body: { token, option_id: optionId } });
+      if (gate.required > 0) {
+        gateId = await runAdGate(gate);
+        if (!gateId) return; // el usuario cerró los anuncios
+      }
+    }
+    const { job, deduplicated } = await api("/api/downloads", { method: "POST", body: { token, option_id: optionId, gate_id: gateId } });
     upsertJob(job);
     if (deduplicated) toast(job.status === "completed" ? "Este archivo ya estaba listo: no se descargó de nuevo." : "Esta descarga ya está en curso.", "info");
     else toast("Descarga agregada a la cola.", "ok", 2500);
@@ -263,6 +275,7 @@ async function startDownload(token, optionId, btn) {
     renderDock();
   } catch (err) {
     if (err.code === "analysis_expired") toast("El análisis expiró. Vuelve a analizar el enlace.", "err");
+    else if (err.code === "ads_required") { state.me = null; toast(err.message, "err"); }
     else toast(err.message, "err", 6000);
   } finally {
     btn.disabled = false;
@@ -399,7 +412,7 @@ function renderDock() {
   const badge = $("#dl-count");
   badge.hidden = !activeCount;
   badge.textContent = activeCount;
-  const onDownloads = (location.hash || "#/") === "#/descargas";
+  const onDownloads = (location.hash || "#/").startsWith("#/descargas");
   const dock = $("#dock");
   dock.hidden = !state.prefs.dock || onDownloads || !recent.length || sessionStorage.getItem("vdp:dock-hidden") === "1";
   if (dock.hidden) return;
@@ -426,6 +439,169 @@ async function onJobAction(e) {
     if (s) shareFile(state.jobs.get(s.dataset.sharefile), s);
   } catch (err) { toast(err.message, "err"); }
   renderJobs();
+}
+
+// ------------------------------------------------------------ anuncios por descarga
+function priceLabel(b) {
+  if (!b) return "$5";
+  const n = b.price_cents / 100;
+  return `$${Number.isInteger(n) ? n : n.toFixed(2)}${b.currency && b.currency !== "usd" ? ` ${b.currency.toUpperCase()}` : ""}`;
+}
+
+function runAdGate(gate) {
+  // Muestra los anuncios uno tras otro. El servidor mide el tiempo de cada uno: no se pueden saltar.
+  return new Promise((resolve) => {
+    const node = $("#adgate-tpl").content.cloneNode(true);
+    document.body.append(node);
+    const root = document.body.lastElementChild;
+    hydrateIcons(root);
+    const frame = $("iframe", root), btn = $("[data-continue]", root), label = $("[data-label]", root);
+    $("[data-total]", root).textContent = gate.required;
+    $("[data-price]", root).textContent = priceLabel(state.me?.billing);
+    $("[data-steps]", root).innerHTML = gate.ads.map(() => "<span><i></i></span>").join("");
+    let timer = null, index = gate.completed || 0, closed = false;
+    const finish = (value) => { if (closed) return; closed = true; clearInterval(timer); root.remove(); document.removeEventListener("keydown", onKey); resolve(value); };
+    const onKey = (e) => { if (e.key === "Escape") finish(null); };
+    document.addEventListener("keydown", onKey);
+    $("[data-close]", root).addEventListener("click", () => finish(null));
+    $("[data-close-link]", root).addEventListener("click", () => finish(null));
+
+    const bars = () => $$("[data-steps] i", root);
+    async function show(i) {
+      $("[data-n]", root).textContent = i + 1;
+      frame.src = gate.ads[i].url;
+      btn.disabled = true;
+      btn.querySelector(".spinner")?.removeAttribute("hidden");
+      let info;
+      try { info = await api(`/api/ads/gate/${gate.gate_id}/start/${i}`, { method: "POST" }); }
+      catch (err) { toast(err.message, "err"); finish(null); return; }
+      let left = Math.ceil(info.remaining);
+      const total = gate.seconds;
+      const tick = () => {
+        label.textContent = left > 0 ? `Espera ${left} s` : (i + 1 < gate.required ? "Siguiente anuncio" : "Descargar ahora");
+        bars()[i].style.width = `${Math.min(100, ((total - Math.max(left, 0)) / total) * 100)}%`;
+        if (left <= 0) { clearInterval(timer); btn.disabled = false; btn.querySelector(".spinner")?.setAttribute("hidden", ""); btn.focus(); }
+        left--;
+      };
+      clearInterval(timer);
+      tick();
+      timer = setInterval(tick, 1000);
+    }
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await api(`/api/ads/gate/${gate.gate_id}/complete/${index}`, { method: "POST" });
+      } catch (err) {
+        if (err.code === "too_early") { toast(err.message, "info", 2000); setTimeout(() => (btn.disabled = false), 1000); return; }
+        toast(err.message, "err"); finish(null); return;
+      }
+      bars()[index].style.width = "100%";
+      index++;
+      if (index >= gate.required) finish(gate.gate_id);
+      else show(index);
+    });
+    bars().slice(0, index).forEach((b) => (b.style.width = "100%"));
+    if (index >= gate.required) finish(gate.gate_id); else show(index);
+  });
+}
+
+// ------------------------------------------------------------ Premium
+async function renderPremium() {
+  const view = $("#premium-view");
+  const q = hashQuery();
+  let banner = "";
+  if (q.get("checkout") === "success" && q.get("session_id")) {
+    try {
+      await api(`/api/billing/confirm/${encodeURIComponent(q.get("session_id"))}`, { method: "POST" });
+      banner = `<div class="notice info banner">${icon("check")}<div><b>¡Pago completado!</b> Premium está activo en este navegador. Guarda tu código de acceso para usarlo en otros dispositivos.</div></div>`;
+    } catch (err) {
+      banner = `<div class="notice banner">${icon("info")}<div>${esc(err.code === "payment_pending" ? "Estamos confirmando tu pago; recarga en unos segundos." : err.message)}</div></div>`;
+    }
+    history.replaceState(null, "", "#/premium");
+  } else if (q.get("checkout") === "cancel") {
+    banner = `<div class="notice banner">${icon("info")}<div>El pago se canceló. No se realizó ningún cargo.</div></div>`;
+    history.replaceState(null, "", "#/premium");
+  }
+  let st;
+  try {
+    const [status, me] = await Promise.all([api("/api/billing/status"), api("/api/me")]);
+    st = status; state.me = me; renderAds(me.ads || []); updatePremiumBtn(me);
+  } catch (err) { view.innerHTML = `<div class="empty">${esc(err.message)}</div>`; return; }
+  const b = st.billing, price = priceLabel(b), sub = st.subscription;
+  const ads = state.me?.ad_seconds ? ` de ${state.me.ad_seconds} s` : "";
+  let premiumAction;
+  if (st.premium) {
+    premiumAction = `<button class="btn btn-lg" disabled>${icon("check")}Tu plan actual</button>`;
+  } else if (b.enabled) {
+    premiumAction = `<button class="btn btn-primary btn-lg" id="subscribe">${icon("card")}Suscribirme por ${price}/mes</button>`;
+  } else {
+    premiumAction = `<button class="btn btn-lg" disabled>Pagos no disponibles en este momento</button>`;
+  }
+  view.innerHTML = `${banner}
+    <div class="premium-hero"><span class="eyebrow">${icon("gem")} Premium</span><h1>Descarga sin anuncios</h1>
+      <p>El plan gratuito muestra 2 anuncios antes de cada descarga. Con Premium descargas al instante por ${price} al mes. Cancela cuando quieras.</p></div>
+    <div class="premium-grid">
+      <div class="plan-card">
+        <h3>Gratuito</h3><div class="price">$0</div><div class="muted">Con anuncios</div>
+        <ul class="feat">
+          <li>${icon("check")}<span>Video, sin audio y MP3</span></li>
+          <li>${icon("check")}<span>Hasta ${esc(String(state.me?.plan?.name === "free" ? state.me.plan.max_height : 1080))}p</span></li>
+          <li class="no">${icon("x")}<span>2 anuncios${ads} antes de cada descarga</span></li>
+          <li class="no">${icon("x")}<span>Límite de descargas diarias</span></li>
+        </ul>
+        <button class="btn btn-lg" ${st.premium ? "" : "disabled"}>${st.premium ? "Incluido" : "Tu plan actual"}</button>
+      </div>
+      <div class="plan-card featured">
+        <span class="ribbon">RECOMENDADO</span>
+        <h3>${icon("gem")}Premium</h3><div class="price">${price}<small> /mes</small></div><div class="muted">Facturación mensual con Stripe · cancela cuando quieras</div>
+        <ul class="feat">
+          <li>${icon("check")}<span><b>Sin anuncios</b>: la descarga empieza al instante</span></li>
+          <li>${icon("check")}<span>Resoluciones altas (2K, 4K, 8K cuando existan)</span></li>
+          <li>${icon("check")}<span>Prioridad en la cola de procesamiento</span></li>
+          <li>${icon("check")}<span>Más descargas diarias y archivos más grandes</span></li>
+          <li>${icon("check")}<span>Úsalo hasta en 3 navegadores con tu código</span></li>
+        </ul>
+        ${premiumAction}
+      </div>
+    </div>
+    ${sub ? `<div class="panel-like restore card" style="margin-top:22px">
+      <h3 style="margin-top:0">Tu suscripción</h3>
+      <p style="color:var(--muted);margin:0">Estado: <b>${esc({ active: "Activa", trialing: "En prueba", past_due: "Pago pendiente", canceled: "Cancelada", unpaid: "Impaga", incomplete: "Incompleta" }[sub.status] || sub.status)}</b>
+        ${sub.current_period_end ? ` · ${sub.cancel_at_period_end ? "termina" : "se renueva"} el ${fmt.date(sub.current_period_end)}` : ""}</p>
+      <p style="margin:14px 0 4px;color:var(--muted)">Código de acceso (úsalo para activar Premium en otro navegador o si borras las cookies):</p>
+      <div class="code-box"><code id="access-code">${esc(sub.access_code)}</code><button class="btn btn-sm" id="copy-code">${icon("copy")}Copiar</button></div>
+      ${sub.can_manage ? `<button class="btn btn-ghost" id="manage">${icon("settings")}Administrar o cancelar suscripción</button>` : ""}
+    </div>` : ""}
+    ${!st.premium ? `<div class="restore card"><h3 style="margin-top:0;display:flex;gap:8px;align-items:center">${icon("key")}¿Ya pagaste en otro dispositivo?</h3>
+      <form id="restore-form"><input id="restore-code" placeholder="VDP-XXXX-XXXX-XXXX" autocomplete="off" maxlength="32"><button class="btn">Activar con código</button></form></div>` : ""}
+    <p style="text-align:center;color:var(--faint);font-size:.82rem;margin-top:22px">Pagos procesados por Stripe; no almacenamos datos de tarjeta. Al suscribirte aceptas los <a href="/terminos">Términos</a>.</p>`;
+
+  $("#subscribe")?.addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try { const { url } = await api("/api/billing/checkout", { method: "POST" }); location.href = url; }
+    catch (err) { toast(err.message, "err"); e.target.disabled = false; }
+  });
+  $("#manage")?.addEventListener("click", async () => {
+    try { const { url } = await api("/api/billing/portal", { method: "POST" }); location.href = url; }
+    catch (err) { toast(err.message, "err"); }
+  });
+  $("#copy-code")?.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("#access-code").textContent); toast("Código copiado.", "ok", 2000); }
+    catch { toast("Selecciona el código y cópialo manualmente.", "info"); }
+  });
+  $("#restore-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await api("/api/billing/restore", { method: "POST", body: { code: $("#restore-code").value } }); toast("¡Premium activado en este navegador!", "ok"); renderPremium(); }
+    catch (err) { toast(err.message, "err"); }
+  });
+}
+
+function updatePremiumBtn(me) {
+  const btn = $("#premium-btn");
+  const premium = me?.plan?.name === "premium";
+  btn.classList.toggle("is-premium", premium);
+  btn.querySelector(".lbl").textContent = premium ? "Premium activo" : "Premium";
+  btn.title = premium ? "Premium activo" : `Quitar anuncios por ${priceLabel(me?.billing)}/mes`;
 }
 
 // ------------------------------------------------------------ historial
@@ -485,7 +661,7 @@ async function openSettings() {
   const close = () => { root.remove(); document.removeEventListener("keydown", onKey); $("#settings-btn").focus(); };
   const onKey = (e) => { if (e.key === "Escape") close(); };
   document.addEventListener("keydown", onKey);
-  root.addEventListener("click", (e) => { if (e.target === root || e.target.closest("button[data-close]")) close(); });
+  root.addEventListener("click", (e) => { if (e.target === root || e.target.closest("button[data-close], [data-close-link]")) close(); });
   const p = state.prefs;
   $("#s-autosave", root).checked = p.autosave;
   $("#s-notify", root).checked = p.notify;
@@ -505,7 +681,8 @@ async function openSettings() {
   try {
     state.me = await api("/api/me");
     const m = state.me;
-    $("#s-plan", root).textContent = m.plan.name === "premium" ? "Premium" : "Gratuito";
+    $("#s-plan", root).textContent = m.plan.name === "premium" ? "Premium" : "Gratuito (2 anuncios por descarga)";
+    $("#s-upgrade", root).textContent = m.plan.name === "premium" ? "Administrar suscripción" : `Quitar anuncios por ${priceLabel(m.billing)}/mes`;
     $("#s-usage", root).textContent = `${m.downloads_today} / ${m.plan.daily_downloads}`;
     $("#s-meter", root).style.width = `${Math.min(100, (m.downloads_today / m.plan.daily_downloads) * 100)}%`;
   } catch { /* opcional */ }
@@ -587,6 +764,7 @@ async function init() {
     state.me = me;
     $("#ttl-label").textContent = me.limits.file_ttl_minutes;
     renderAds(me.ads || []);
+    updatePremiumBtn(me);
   }).catch(() => {});
   if (shared) {
     $("#url-input").value = shared;

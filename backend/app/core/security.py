@@ -156,6 +156,8 @@ def current_user(request: Request, response: Response, db: Session = Depends(get
                             samesite="lax", secure=get_settings().cookie_secure, path="/")
     if user.blocked:
         raise HTTPException(403, detail={"code": "blocked", "message": "Tu acceso fue bloqueado por abuso."})
+    from ..services.billing import is_premium
+    user.effective_plan = "premium" if is_premium(db, user) else "free"  # atributo temporal (no se guarda)
     return user
 
 

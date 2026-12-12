@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     analyze_cache_minutes: int = 20
     storage_quota_mb: int = 20480
 
+    # Pagos (Stripe). Sin STRIPE_SECRET_KEY el botón de suscripción se oculta.
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+    stripe_price_id: str = ""            # opcional: si se omite se crea el precio en línea
+    premium_price_cents: int = 500       # 5,00 USD
+    premium_currency: str = "usd"
+    public_base_url: str = "http://localhost:8000"
+
     # Detrás de un proxy inverso (nginx) para obtener la IP real del cliente.
     trust_proxy_headers: bool = False
     # SOLO para pruebas automatizadas: permite el adaptador de pruebas y hosts locales.

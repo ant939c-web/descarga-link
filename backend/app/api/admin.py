@@ -10,7 +10,7 @@ from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
-from ..core.db import AnalyzeLog, ErrorLog, IpBlock, Job, User, get_db, utcnow
+from ..core.db import AdGate, AnalyzeLog, ErrorLog, IpBlock, Job, Subscription, User, get_db, utcnow
 from ..core.security import (ADMIN_COOKIE, ADMIN_SESSION_SECONDS, admin_token, block_ip, check_admin_password,
                              enforce_rate, require_admin, unblock_ip)
 from ..core.urlguard import egress_guard
@@ -84,7 +84,34 @@ def stats(days: int = Query(14, ge=1, le=90), db: Session = Depends(get_db)):
             ErrorLog.created_at >= utcnow() - dt.timedelta(hours=24))),
         "queue": {"queued": manager.queue_size(), "running": manager.running_count()},
         "storage": _storage(),
+        "monetization": _monetization_stats(db, since),
     }
+
+
+def _monetization_stats(db: Session, since) -> dict:
+    s = get_settings()
+    subs = db.scalars(select(Subscription)).all()
+    active = [x for x in subs if x.is_active()]
+    gates_done = db.scalar(select(func.count()).select_from(AdGate).where(
+        AdGate.consumed.is_(True), AdGate.created_at >= since)) or 0
+    gates_total = db.scalar(select(func.count()).select_from(AdGate).where(AdGate.created_at >= since)) or 0
+    return {"subscriptions_active": len(active), "subscriptions_total": len(subs),
+            "mrr_cents": len(active) * s.premium_price_cents, "currency": s.premium_currency,
+            "ad_gates_completed": gates_done, "ad_gates_started": gates_total,
+            "ad_views": gates_done * runtime_settings.get("monetization")["ads_per_download"],
+            "billing_enabled": bool(s.stripe_secret_key)}
+
+
+@router.get("/subscriptions", dependencies=guard)
+def subscriptions(page: int = Query(1, ge=1), size: int = Query(50, le=200), db: Session = Depends(get_db)):
+    devices = select(func.count(User.id)).where(User.subscription_id == Subscription.id).scalar_subquery()
+    rows = db.execute(select(Subscription, devices).order_by(Subscription.created_at.desc())
+                      .offset((page - 1) * size).limit(size + 1)).all()
+    return {"items": [{"id": x.id, "email": x.email, "status": x.status, "active": x.is_active(),
+                       "current_period_end": _iso(x.current_period_end), "cancel_at_period_end": x.cancel_at_period_end,
+                       "stripe_customer_id": x.stripe_customer_id, "stripe_subscription_id": x.stripe_subscription_id,
+                       "owner_user_id": x.owner_user_id, "devices": n, "created_at": _iso(x.created_at)}
+                      for x, n in rows[:size]], "has_more": len(rows) > size}
 
 
 def _storage() -> dict:
@@ -171,7 +198,7 @@ def clear_errors(db: Session = Depends(get_db)):
 
 
 # ---------------------------------------------------------------- configuración
-SECTIONS = ("limits", "plans", "ads", "abuse")
+SECTIONS = ("limits", "plans", "ads", "abuse", "monetization")
 
 
 @router.get("/settings", dependencies=guard)
