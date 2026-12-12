@@ -6,3 +6,9 @@ data/
 .env
 node_modules/
 *.part
+
+# App de escritorio (artefactos de compilación)
+dist/
+build/
+desktop/bin/
+desktop/desktop_config.json

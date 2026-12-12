@@ -52,3 +52,9 @@ class BlockIn(BaseModel):
 
 class CheckoutIn(BaseModel):
     provider: str | None = Field(default=None, pattern=r"^(paypal|paddle|stripe)$")
+
+
+class LicenseIn(BaseModel):
+    device_id: str = Field(pattern=r"^[A-Za-z0-9_-]{32,64}$")
+    code: str | None = Field(default=None, max_length=40)
+    device_name: str | None = Field(default=None, max_length=40)

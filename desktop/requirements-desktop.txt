@@ -1,0 +1,5 @@
+# Dependencias para compilar la app de escritorio (Windows)
+-r ../requirements.txt
+pywebview>=5.3
+pyinstaller>=6.11
+pillow>=11

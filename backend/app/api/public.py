@@ -24,7 +24,7 @@ from ..services.errors import FriendlyError, log_error
 from ..services.fileproc import MIME
 from ..services.jobs import ACTIVE, job_key, manager, storage_usage_bytes
 from ..services.settings_service import runtime_settings
-from .schemas import AnalyzeIn, BatchAnalyzeIn, CheckoutIn, DownloadIn, GateIn, RestoreIn
+from .schemas import AnalyzeIn, BatchAnalyzeIn, CheckoutIn, DownloadIn, GateIn, LicenseIn, RestoreIn
 
 router = APIRouter(prefix="/api")
 
@@ -66,6 +66,8 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
         "ads_per_download": adgate.required_for(user),
         "ad_seconds": adgate.config()["ad_seconds"],
         "billing": billing.public_config(),
+        "desktop": get_settings().desktop,
+        "app_version": get_settings().app_version,
     }
 
 
@@ -99,6 +101,8 @@ def _house_ad(slot: str) -> str:
     title = "Descarga sin esperas" if variant else "Sin anuncios por solo $" + amount + " al mes"
     body = ("Con Premium tus descargas empiezan al instante, con prioridad en la cola y hasta 8K."
             if variant else "Hazte Premium y olvídate de los anuncios antes de cada descarga.")
+    cta = (f"<a>Menú Premium · ${amount}/mes</a>" if get_settings().desktop
+           else f'<a href="/#/premium" target="_blank" rel="noopener">Ver Premium · ${amount}/mes</a>')
     return f"""<!doctype html><html lang=es><head><meta charset=utf-8><style>
 html,body{{margin:0;height:100%;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}}
 body{{display:grid;place-items:center;background:linear-gradient(135deg,#1e3a8a,#4c1d95);color:#fff;text-align:center}}
@@ -107,7 +111,7 @@ p{{margin:0 auto 18px;max-width:420px;opacity:.9;line-height:1.5}}
 a{{display:inline-block;background:#fff;color:#3730a3;font-weight:700;padding:12px 22px;border-radius:12px;
 text-decoration:none}}small{{display:block;margin-top:14px;opacity:.6;font-size:11px;letter-spacing:.1em}}
 </style></head><body><div class=b><h1>{title}</h1><p>{body}</p>
-<a href="/#/premium" target="_blank" rel="noopener">Ver Premium · ${amount}/mes</a>
+{cta}
 <small>ANUNCIO DE VIDEO DOWNLOADER PRO</small></div></body></html>"""
 
 
@@ -506,3 +510,60 @@ async def billing_webhook(request: Request, db: Session = Depends(get_db)):
     if len(payload) > 512 * 1024:
         raise HTTPException(413)
     return billing.handle_webhook(db, payload, request.headers.get("stripe-signature"))
+
+
+# ---------------------------------------------------------------- licencias de la app de escritorio
+def _device_user(db: Session, device_id: str, request: Request | None = None, create: bool = False) -> User | None:
+    """Cada instalación de la app es un "dispositivo": un usuario cuyo id deriva de su identificador secreto."""
+    import hashlib
+    uid = hashlib.sha256(f"device:{device_id}".encode()).hexdigest()[:32]
+    user = db.get(User, uid)
+    if user is None and create:
+        user = User(id=uid, last_ip=client_ip(request) if request else None, note="app de escritorio")
+        db.add(user)
+        db.commit()
+    return user
+
+
+def _license_view(db: Session, user: User | None) -> dict:
+    if user is None:
+        return {"active": False, "current_period_end": None, "provider": None}
+    st = billing.status_for(db, user)
+    sub = st["subscription"] or {}
+    return {"active": st["premium"], "current_period_end": sub.get("current_period_end"),
+            "provider": sub.get("provider")}
+
+
+@router.post("/license/activate")
+def license_activate(body: LicenseIn, request: Request, db: Session = Depends(get_db)):
+    enforce_rate(request, "license", 10)
+    if not body.code:
+        raise FriendlyError("invalid_code", "Escribe tu código de acceso.", 400)
+    user = _device_user(db, body.device_id, request, create=True)
+    if user.blocked:
+        raise FriendlyError("blocked", "Este dispositivo fue bloqueado.", 403)
+    billing.restore(db, user, body.code)  # valida el código y el máximo de dispositivos
+    return _license_view(db, user)
+
+
+@router.post("/license/status")
+def license_status(body: LicenseIn, request: Request, db: Session = Depends(get_db)):
+    enforce_rate(request, "license_status", 30)
+    user = _device_user(db, body.device_id)
+    return _license_view(db, None if user is None or user.blocked else user)
+
+
+@router.post("/license/deactivate")
+def license_deactivate(body: LicenseIn, request: Request, db: Session = Depends(get_db)):
+    enforce_rate(request, "license", 10)
+    user = _device_user(db, body.device_id)
+    if user is not None and user.subscription_id:
+        user.subscription_id = None  # libera el puesto para otro dispositivo
+        db.commit()
+    return {"active": False}
+
+
+@router.get("/desktop/latest")
+def desktop_latest():
+    s = get_settings()
+    return {"version": s.desktop_latest_version or None, "url": s.desktop_download_url or None}

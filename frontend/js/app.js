@@ -20,6 +20,8 @@ const state = {
   jobs: new Map(),          // id -> job
   pollTimer: null,
   historyPage: 1,
+  desktop: false,           // app de escritorio (Windows)
+  saved: new Map(),         // id de descarga -> nombre del archivo guardado en Descargas
   prefs: Object.assign({ autosave: false, notify: false, quality: "best", dock: true },
     JSON.parse(localStorage.getItem("vdp:prefs") || "{}")),
 };
@@ -292,11 +294,24 @@ function upsertJob(job) {
 }
 
 function onCompleted(job, immediate) {
-  toast(`Listo: ${job.title || job.file_name}`, "ok");
-  if (state.prefs.autosave) saveFile(job);
+  if (state.desktop) { desktopSave(job, true); }
+  else { toast(`Listo: ${job.title || job.file_name}`, "ok"); if (state.prefs.autosave) saveFile(job); }
   if (!immediate && state.prefs.notify && "Notification" in window && Notification.permission === "granted" && document.hidden) {
     new Notification("Descarga lista", { body: job.title || job.file_name, icon: "/img/logo.svg" });
   }
+}
+
+async function desktopSave(job, auto = false) {
+  try {
+    const r = await api(`/api/desktop/save/${job.id}`, { method: "POST" });
+    state.saved.set(job.id, r.name);
+    if (!r.already) toast(`${auto ? "Listo y guardado" : "Guardado"} en Descargas: ${r.name}`, "ok", 5000);
+  } catch (err) { toast(err.message, "err"); }
+  renderJobs();
+}
+
+async function desktopReveal(id) {
+  try { await api(`/api/desktop/reveal/${id}`, { method: "POST" }); } catch (err) { toast(err.message, "err"); }
 }
 
 function saveFile(job) {
@@ -370,7 +385,11 @@ function jobStats(j) {
 function jobActions(j, compact = false) {
   const out = [];
   if (ACTIVE.has(j.status)) out.push(`<button class="btn btn-ghost btn-sm" data-cancel="${j.id}">${icon("x")}Cancelar</button>`);
-  if (j.status === "completed") {
+  if (j.status === "completed" && state.desktop) {
+    out.push(state.saved.has(j.id)
+      ? `<button class="btn btn-primary btn-sm" data-dreveal="${j.id}">${icon("folder")}Mostrar en carpeta</button>`
+      : `<button class="btn btn-primary btn-sm" data-dsave="${j.id}">${icon("download")}Guardar en Descargas</button>`);
+  } else if (j.status === "completed") {
     out.push(`<a class="btn btn-primary btn-sm" href="${esc(j.download_url)}" download="${esc(j.file_name || "")}">${icon("download")}Guardar</a>`);
     if (!compact && navigator.canShare && (j.file_size || 0) < 150 * 1024 * 1024) out.push(`<button class="btn btn-sm" data-sharefile="${j.id}">${icon("share")}Compartir</button>`);
   }
@@ -433,6 +452,10 @@ async function onJobAction(e) {
   const c = e.target.closest("[data-cancel]");
   const r = e.target.closest("[data-retry]");
   const s = e.target.closest("[data-sharefile]");
+  const ds = e.target.closest("[data-dsave]");
+  const dr = e.target.closest("[data-dreveal]");
+  if (ds) { ds.disabled = true; const job = state.jobs.get(ds.dataset.dsave) || { id: ds.dataset.dsave }; await desktopSave(job); return; }
+  if (dr) { await desktopReveal(dr.dataset.dreveal); return; }
   try {
     if (c) { c.disabled = true; const { job } = await api(`/api/downloads/${c.dataset.cancel}/cancel`, { method: "POST" }); upsertJob(job); }
     if (r) { r.disabled = true; const { job } = await api(`/api/downloads/${r.dataset.retry}/retry`, { method: "POST" }); upsertJob(job); ensurePolling(); toast("Reintentando la descarga…", "info", 2500); }
@@ -506,8 +529,46 @@ function runAdGate(gate) {
 }
 
 // ------------------------------------------------------------ Premium
+async function renderDesktopPremium(view) {
+  let info, me;
+  try { [info, me] = await Promise.all([api("/api/desktop/info"), api("/api/me")]); state.me = me; updatePremiumBtn(me); }
+  catch (err) { view.innerHTML = `<div class="empty">${esc(err.message)}</div>`; return; }
+  const lic = info.license, price = priceLabel(me.billing);
+  const box = lic.active
+    ? `<div class="restore card"><h3 style="margin-top:0">${icon("check")} Premium activo en este equipo</h3>
+        <p style="color:var(--muted)">Código ${esc(lic.code_hint || "")}${lic.period_end ? ` · se renueva o termina el ${fmt.date(lic.period_end)}` : ""}.</p>
+        <button class="btn btn-ghost" id="lic-refresh">${icon("retry")}Comprobar ahora</button>
+        <button class="btn btn-ghost" id="lic-off">${icon("x")}Quitar de este equipo</button>
+        <p class="pay-note" style="text-align:left">Quitarlo libera el puesto para usar tu código en otro equipo (máximo 3).</p></div>`
+    : `<div class="restore card"><h3 style="margin-top:0;display:flex;gap:8px;align-items:center">${icon("key")}Activa Premium con tu código</h3>
+        <p style="color:var(--muted);margin-top:0">Compra Premium en la web (PayPal o tarjeta, ${price}/mes). Al pagar recibes un código <b>VDP-XXXX-XXXX-XXXX</b>; escríbelo aquí.</p>
+        <form id="lic-form"><input id="lic-code" placeholder="VDP-XXXX-XXXX-XXXX" autocomplete="off" maxlength="32" required><button class="btn btn-primary">Activar</button></form>
+        <p style="margin-top:14px"><button class="btn btn-lg btn-primary" id="buy-web" style="width:100%">${icon("gem")}Comprar Premium en la web · ${price}/mes</button></p></div>`;
+  view.innerHTML = `<div class="premium-hero"><span class="eyebrow">${icon("gem")} Premium</span><h1>Descarga sin anuncios</h1>
+      <p>La versión gratuita muestra 2 anuncios antes de cada descarga. Con Premium descargas al instante, en la máxima calidad y con prioridad.</p></div>
+    ${box}
+    <p style="text-align:center;color:var(--faint);font-size:.82rem;margin-top:22px">Versión ${esc(info.version)} · <a href="#" data-open="terms">Términos</a> · <a href="#" data-open="privacy">Privacidad</a></p>`;
+  $("#buy-web", view)?.addEventListener("click", () => api("/api/desktop/open/premium", { method: "POST" }).catch((e) => toast(e.message, "err")));
+  $$("[data-open]", view).forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); api(`/api/desktop/open/${a.dataset.open}`, { method: "POST" }).catch(() => {}); }));
+  $("#lic-form", view)?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const b = e.target.querySelector("button"); b.disabled = true;
+    try { await api("/api/desktop/license/activate", { method: "POST", body: { code: $("#lic-code").value } }); toast("¡Premium activado en este equipo!", "ok"); renderPremium(); }
+    catch (err) { toast(err.message, "err"); b.disabled = false; }
+  });
+  $("#lic-refresh", view)?.addEventListener("click", async () => {
+    try { const r = await api("/api/desktop/license/refresh", { method: "POST" }); toast(r.active ? "Tu Premium sigue activo." : "Tu suscripción ya no está activa.", r.active ? "ok" : "err"); renderPremium(); }
+    catch (err) { toast(err.message, "err"); }
+  });
+  $("#lic-off", view)?.addEventListener("click", async () => {
+    if (!confirm("¿Quitar Premium de este equipo? Podrás activarlo de nuevo con tu código.")) return;
+    await api("/api/desktop/license/deactivate", { method: "POST" }).catch(() => {}); renderPremium();
+  });
+}
+
 async function renderPremium() {
   const view = $("#premium-view");
+  if (state.desktop) return renderDesktopPremium(view);
   const q = hashQuery();
   let banner = "";
   if (q.get("checkout") === "success" && q.get("txn")) {
@@ -658,7 +719,9 @@ async function loadHistory(reset) {
         <td data-label="Tamaño">${fmt.bytes(j.file_size ?? j.estimated_bytes)}</td>
         <td data-label="Estado"><span class="chip ${j.status}">${STATUS[j.status] || j.status}</span></td>
         <td style="text-align:right;white-space:nowrap">
-          ${j.status === "completed" ? `<a class="btn btn-sm" href="${esc(j.download_url)}" download title="Guardar">${icon("download")}</a>` : ""}
+          ${j.status === "completed" ? (state.desktop
+            ? `<button class="btn btn-sm" data-dsave="${j.id}" title="Guardar en Descargas">${icon("download")}</button>`
+            : `<a class="btn btn-sm" href="${esc(j.download_url)}" download title="Guardar">${icon("download")}</a>`) : ""}
           ${["failed", "canceled", "expired"].includes(j.status) ? `<button class="btn btn-sm" data-retry="${j.id}" title="Reintentar">${icon("retry")}</button>` : ""}
           <button class="btn btn-ghost btn-sm" data-delete="${j.id}" title="Borrar del historial" aria-label="Borrar">${icon("trash")}</button></td></tr>`;
     }).join("");
@@ -686,6 +749,7 @@ async function onHistoryClick(e) {
     } catch (err) { toast(err.message, "err"); }
     return;
   }
+  if (e.target.closest("[data-dsave]")) { await onJobAction(e); return; }
   if (e.target.closest("[data-retry]")) { await onJobAction(e); loadHistory(true); }
 }
 
@@ -764,6 +828,30 @@ function toggleMulti() {
   updateDetectChip();
 }
 
+// ------------------------------------------------------------ app de escritorio
+async function setupDesktop() {
+  state.desktop = true;
+  document.body.classList.add("is-desktop");
+  renderJobs();
+  const head = $('[data-view="downloads"] .page-head');
+  if (head && !$("#open-folder")) {
+    head.insertAdjacentHTML("beforeend", `<button class="btn btn-sm" id="open-folder">${icon("folder")}Abrir carpeta de descargas</button>`);
+    $("#open-folder").addEventListener("click", () => api("/api/desktop/open-folder", { method: "POST" }).catch((e) => toast(e.message, "err")));
+    head.querySelector("p").textContent = "Progreso en tiempo real. Al terminar, cada archivo se guarda en tu carpeta Descargas › Video Downloader Pro.";
+  }
+  if ($('[data-view="premium"]:not([hidden])')) renderPremium();
+  try {
+    const info = await api("/api/desktop/info");
+    if (info.update) {
+      const bar = document.createElement("div");
+      bar.className = "notice info banner update-bar";
+      bar.innerHTML = `${icon("download")}<div>Hay una nueva versión (${esc(info.update.version)}). <a href="#" id="get-update">Descargar actualización</a></div>`;
+      $("main").prepend(bar);
+      $("#get-update").addEventListener("click", (e) => { e.preventDefault(); api("/api/desktop/open/update", { method: "POST" }).catch(() => {}); });
+    }
+  } catch { /* sin información de actualización */ }
+}
+
 // ------------------------------------------------------------ arranque
 async function init() {
   $("#year").textContent = new Date().getFullYear();
@@ -799,6 +887,7 @@ async function init() {
   restoreJobs();
   api("/api/me").then((me) => {
     state.me = me;
+    if (me.desktop) setupDesktop();
     $("#ttl-label").textContent = me.limits.file_ttl_minutes;
     renderAds(me.ads || []);
     updatePremiumBtn(me);

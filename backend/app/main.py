@@ -5,7 +5,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+import hmac
+
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
@@ -35,6 +37,8 @@ async def lifespan(app: FastAPI):
     s = get_settings()
     setup_logging()
     if s.environment == "production":
+        if s.desktop and len(s.desktop_token) < 32:
+            raise RuntimeError("Modo escritorio sin token de sesión.")
         if s.secret_key in ("", "change-me-in-production") or len(s.secret_key) < 32:
             raise RuntimeError("VDP_SECRET_KEY debe definirse (mínimo 32 caracteres) en producción.")
         if s.enable_test_adapter:
@@ -43,8 +47,45 @@ async def lifespan(app: FastAPI):
     init_engine()
     install_egress_guard()
     await manager.start()
+    if s.desktop:
+        from .api.desktop import start_update_check
+        from .desktop import license as lic
+        lic.start_background_refresh()
+        start_update_check()
     yield
     await manager.stop()
+
+
+DESKTOP_COOKIE = "vdp_desk"
+_DESKTOP_DENIED = ("<!doctype html><meta charset=utf-8><title>Video Downloader Pro</title>"
+                   "<body style='font-family:system-ui;background:#0b1020;color:#e2e8f0;display:grid;place-items:center;"
+                   "height:100vh;margin:0;text-align:center'><div><h2>Abre Video Downloader Pro desde su acceso "
+                   "directo</h2><p>Por seguridad, esta página solo funciona dentro de la app.</p></div>")
+
+
+def _desktop_guard(request: Request):
+    """App de escritorio: el servidor escucha en 127.0.0.1, pero cualquier web abierta en el navegador
+    podría intentar llamarlo. Se exige el Host exacto (evita DNS rebinding), un Origin propio y la cookie
+    con el token secreto generado en cada arranque."""
+    s = get_settings()
+    hosts = {f"127.0.0.1:{s.desktop_port}", f"localhost:{s.desktop_port}"}
+    if request.headers.get("host") not in hosts:
+        return JSONResponse({"error": {"code": "forbidden", "message": "Host no permitido."}}, 403)
+    origin = request.headers.get("origin")
+    if origin and origin not in {f"http://{h}" for h in hosts}:
+        return JSONResponse({"error": {"code": "forbidden", "message": "Origen no permitido."}}, 403)
+    path = request.url.path
+    if path.startswith("/admin") or path.startswith("/api/admin"):
+        return JSONResponse({"error": {"code": "not_found", "message": "No disponible en la app."}}, 404)
+    # Los anuncios se cargan en un iframe aislado (sin cookies); no exponen datos.
+    needs_token = (path.startswith("/api/") and not path.startswith("/api/ad/")) or path in ("/", "/index.html")
+    if needs_token:
+        token = request.cookies.get(DESKTOP_COOKIE, "")
+        if not hmac.compare_digest(token.encode(), s.desktop_token.encode()):
+            if path.startswith("/api/"):
+                return JSONResponse({"error": {"code": "forbidden", "message": "Sesión de la app no válida."}}, 403)
+            return HTMLResponse(_DESKTOP_DENIED, 403)
+    return None
 
 
 def create_app() -> FastAPI:
@@ -55,7 +96,11 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def security_mw(request: Request, call_next):
-        if request.url.path.startswith("/api/") and is_ip_blocked(client_ip(request)):
+        if s.desktop:
+            denied = _desktop_guard(request)
+            if denied is not None:
+                return denied
+        elif request.url.path.startswith("/api/") and is_ip_blocked(client_ip(request)):
             return JSONResponse({"error": {"code": "blocked", "message": "Acceso bloqueado por abuso."}}, 403)
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -89,7 +134,19 @@ def create_app() -> FastAPI:
         return JSONResponse({"error": {"code": "internal", "message": "Error interno del servidor."}}, 500)
 
     app.include_router(public.router)
-    app.include_router(admin.router)
+    if s.desktop:
+        from .api import desktop
+        app.include_router(desktop.router)
+
+        @app.get("/desktop/start", include_in_schema=False)
+        async def desktop_start(t: str = ""):
+            if not hmac.compare_digest(t.encode(), s.desktop_token.encode()):
+                return HTMLResponse(_DESKTOP_DENIED, 403)
+            r = RedirectResponse("/", 303)
+            r.set_cookie(DESKTOP_COOKIE, s.desktop_token, httponly=True, samesite="strict", path="/")
+            return r
+    else:
+        app.include_router(admin.router)
 
     fe = s.frontend_dir
     pages = {"/": "index.html", "/admin": "admin.html", "/privacidad": "privacy.html", "/terminos": "terms.html"}

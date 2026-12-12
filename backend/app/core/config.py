@@ -53,6 +53,17 @@ class Settings(BaseSettings):
     paddle_webhook_secret: str = ""      # clave secreta del destino de notificaciones
     paddle_environment: str = "sandbox"  # sandbox | production
 
+    # ---- App de escritorio (Windows). El lanzador (app/desktop/launcher.py) activa este modo.
+    desktop: bool = False
+    desktop_token: str = ""              # secreto de sesión local generado en cada arranque
+    desktop_port: int = 0
+    desktop_save_dir: Path | None = None # carpeta donde se guardan los videos (Descargas\Video Downloader Pro)
+    license_server: str = ""             # URL de la web que valida los códigos Premium
+    app_version: str = "1.0.0"
+    # ---- Lado web: versión publicada de la app para el aviso de actualización
+    desktop_latest_version: str = ""
+    desktop_download_url: str = ""       # p. ej. enlace al instalador en GitHub Releases
+
     # Detrás de un proxy inverso (nginx) para obtener la IP real del cliente.
     trust_proxy_headers: bool = False
     # Cabecera de IP real puesta por el proxy de confianza (en Render: "true-client-ip", de Cloudflare).

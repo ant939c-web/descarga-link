@@ -47,6 +47,9 @@ def new_access_code() -> str:
 def public_config() -> dict:
     from . import paddle, paypal
     s = get_settings()
+    if s.desktop:  # en la app no se cobra: se compra en la web y se activa con el código
+        return {"enabled": False, "providers": [], "price_cents": s.premium_price_cents,
+                "currency": s.premium_currency, "interval": "month", "desktop": True}
     providers = ((["paypal"] if paypal.enabled() else []) + (["paddle"] if paddle.enabled() else [])
                  + (["stripe"] if stripe_enabled() else []))
     return {"enabled": bool(providers), "providers": providers, "price_cents": s.premium_price_cents,
@@ -62,6 +65,9 @@ def active_subscription(db: Session, user: User) -> Subscription | None:
 
 
 def is_premium(db: Session, user: User) -> bool:
+    if get_settings().desktop:
+        from ..desktop import license as lic  # la app valida el código de acceso contra la web
+        return lic.is_active()
     return user.plan == "premium" or active_subscription(db, user) is not None
 
 
